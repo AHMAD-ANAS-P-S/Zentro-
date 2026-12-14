@@ -236,6 +236,7 @@ Contributions from both experienced developers and first-time open-source contri
 - **Discuss substantial changes first:** Before implementing large features, architectural refactors, or new dependencies, please [open an issue](https://github.com/Ayaan-20-11/Zentro-/issues/new/choose) to align with the maintainer.
 - **Report bugs or request features:** Use our [Issue Templates](https://github.com/Ayaan-20-11/Zentro-/issues/new/choose).
 - **Submit changes:** Open a [Pull Request](https://github.com/Ayaan-20-11/Zentro-/pulls) targeting `main` and complete [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
+- See [CHANGELOG.md](CHANGELOG.md) for project updates.
 
 ---
 
@@ -250,6 +251,16 @@ See [`SECURITY.md`](SECURITY.md) for supported status and instructions on report
 ## Support
 
 Need help running Zentro locally or have a question about the codebase? Check [`SUPPORT.md`](SUPPORT.md) or search [existing GitHub Issues](https://github.com/Ayaan-20-11/Zentro-/issues) before opening a new one.
+
+---
+
+## Contributors
+
+Thanks to everyone who has contributed to Zentro!
+
+[View all contributors](https://github.com/Ayaan-20-11/Zentro-/graphs/contributors)
+
+[![Contributors](https://contrib.rocks/image?repo=Ayaan-20-11/Zentro-)](https://github.com/Ayaan-20-11/Zentro-/graphs/contributors)
 
 ---
 
