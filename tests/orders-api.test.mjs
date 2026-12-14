@@ -1,0 +1,155 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createServer } from "../server/server.mjs";
+
+let server;
+let base;
+let ordersFilePath;
+let tempDir;
+
+before(async () => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "zentro-orders-api-"));
+  ordersFilePath = path.join(tempDir, "orders.json");
+  server = createServer({ ordersFilePath });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+function validPayload(overrides = {}) {
+  return {
+    customerName: "Demo Shopper",
+    address: "12 MG Road, Bengaluru",
+    phone: "9876543210",
+    items: [{ name: "Smart Watch", price: 4999, quantity: 2 }],
+    ...overrides,
+  };
+}
+
+async function postOrder(body, { raw = false, headers = {} } = {}) {
+  const payload = raw ? body : JSON.stringify(body);
+  return fetch(`${base}/api/orders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: payload,
+  });
+}
+
+test("POST /api/orders creates an order with server-side totals (#92)", async () => {
+  const res = await postOrder(validPayload());
+  assert.equal(res.status, 201);
+  const order = await res.json();
+
+  assert.match(order.orderId, /^ZT\d+$/);
+  assert.equal(order.customerName, "Demo Shopper");
+  assert.equal(order.address, "12 MG Road, Bengaluru");
+  assert.equal(order.phone, "9876543210");
+  assert.equal(order.subtotal, 9998);
+  assert.equal(order.freeDelivery, true);
+  assert.equal(order.total, 9998);
+  assert.equal(typeof order.createdAt, "string");
+  assert.ok(!Number.isNaN(Date.parse(order.createdAt)));
+  assert.deepEqual(order.items, [{ name: "Smart Watch", price: 4999, quantity: 2 }]);
+  assert.equal(fs.existsSync(ordersFilePath), true);
+});
+
+test("POST /api/orders sets freeDelivery false below the ₹5,000 threshold (#92)", async () => {
+  const res = await postOrder(
+    validPayload({
+      items: [{ name: "Headphones", price: 2999, quantity: 1 }],
+    })
+  );
+  assert.equal(res.status, 201);
+  const order = await res.json();
+  assert.equal(order.subtotal, 2999);
+  assert.equal(order.freeDelivery, false);
+  assert.equal(order.total, 2999);
+});
+
+test("GET /api/orders lists persisted orders most recent first (#92)", async () => {
+  const first = await (await postOrder(validPayload({ customerName: "First Buyer" }))).json();
+  const second = await (await postOrder(validPayload({ customerName: "Second Buyer" }))).json();
+
+  const res = await fetch(`${base}/api/orders`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(body.count >= 2);
+  assert.equal(body.orders.length, body.count);
+  assert.equal(body.orders[0].orderId, second.orderId);
+  assert.ok(body.orders.some((order) => order.orderId === first.orderId));
+});
+
+test("GET /api/orders/:id returns one order or 404 (#92)", async () => {
+  const created = await (await postOrder(validPayload({ customerName: "Lookup Buyer" }))).json();
+
+  const ok = await fetch(`${base}/api/orders/${created.orderId}`);
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).orderId, created.orderId);
+
+  const missing = await fetch(`${base}/api/orders/does-not-exist`);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: "Order not found" });
+});
+
+test("POST /api/orders rejects invalid payloads with 400 (#92)", async () => {
+  const cases = [
+    [{}, "customerName must be a non-empty string"],
+    [validPayload({ customerName: "  " }), "customerName must be a non-empty string"],
+    [validPayload({ address: "" }), "address must be a non-empty string"],
+    [validPayload({ phone: "12345" }), "phone must be a 10-digit string"],
+    [validPayload({ phone: "abcdefghij" }), "phone must be a 10-digit string"],
+    [validPayload({ items: [] }), "items must be a non-empty array"],
+    [
+      validPayload({ items: [{ name: "", price: 10, quantity: 1 }] }),
+      "each item requires a non-empty name",
+    ],
+    [
+      validPayload({ items: [{ name: "X", price: -1, quantity: 1 }] }),
+      "each item requires a finite price >= 0",
+    ],
+    [
+      validPayload({ items: [{ name: "X", price: 10, quantity: 0 }] }),
+      "each item requires a positive integer quantity >= 1",
+    ],
+  ];
+
+  for (const [body, error] of cases) {
+    const res = await postOrder(body);
+    assert.equal(res.status, 400, error);
+    assert.deepEqual(await res.json(), { error });
+  }
+});
+
+test("POST /api/orders rejects invalid JSON with 400 (#92)", async () => {
+  const res = await postOrder('{"customerName":', { raw: true });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: "Invalid JSON" });
+});
+
+test("POST /api/orders rejects oversized payloads with 413 (#92)", async () => {
+  const huge = JSON.stringify({
+    customerName: "Demo Shopper",
+    address: "12 MG Road, Bengaluru",
+    phone: "9876543210",
+    items: [{ name: "X".repeat(70 * 1024), price: 1, quantity: 1 }],
+  });
+  assert.ok(Buffer.byteLength(huge) > 64 * 1024);
+
+  const res = await postOrder(huge, { raw: true });
+  assert.equal(res.status, 413);
+  assert.deepEqual(await res.json(), { error: "Payload Too Large" });
+});
+
+test("unsupported methods on /api/orders return 405 (#92)", async () => {
+  const res = await fetch(`${base}/api/orders`, { method: "PUT" });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get("allow"), "GET, HEAD, POST");
+  assert.deepEqual(await res.json(), { error: "Method Not Allowed" });
+});

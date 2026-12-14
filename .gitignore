@@ -16,6 +16,9 @@
 .env.*
 !.env.example
 
+# Runtime Orders API data (#92) — never commit local test orders
+server/data/orders.json
+
 # Logs
 *.log
 npm-debug.log*

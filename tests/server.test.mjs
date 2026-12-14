@@ -291,7 +291,7 @@ test("GET /api/products/:id returns a product or a 404 JSON error", async () => 
 });
 
 test("unknown API routes return 404 and non-GET methods return 405", async () => {
-  const unknown = await fetch(`${base}/api/orders`);
+  const unknown = await fetch(`${base}/api/not-a-real-route`);
   assert.equal(unknown.status, 404);
   assert.deepEqual(await unknown.json(), { error: "Not Found" });
 

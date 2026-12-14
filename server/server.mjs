@@ -6,6 +6,9 @@
 //   GET /api/health
 //   GET /api/products[?q=<term>&category=<name>]
 //   GET /api/products/:id
+//   POST /api/orders
+//   GET  /api/orders
+//   GET  /api/orders/:id
 //
 // The storefront pages keep working without this server (any static file
 // server will do); the server only adds the API.
@@ -15,6 +18,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { products as defaultProducts } from "./products.mjs";
+import { createOrdersStore } from "./orders-store.mjs";
+
+const MAX_ORDER_BODY_BYTES = 64 * 1024;
 
 const DEFAULT_PORT = 5501;
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -84,17 +90,198 @@ function parsePositiveInt(value) {
   return Number.isSafeInteger(number) && number >= 1 ? number : null;
 }
 
+// --- Orders API (#92) ------------------------------------------------------
+
+function readJsonBody(req, { limit = MAX_ORDER_BODY_BYTES } = {}) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on("data", (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > limit) {
+        const err = new Error("Payload Too Large");
+        err.code = "PAYLOAD_TOO_LARGE";
+        // Reject without destroying the socket so the caller can still
+        // answer 413 while the client finishes sending.
+        fail(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw.trim()) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        const err = new Error("Invalid JSON");
+        err.code = "INVALID_JSON";
+        reject(err);
+      }
+    });
+
+    req.on("error", fail);
+  });
+}
+
+function createOrderId() {
+  const rand = Math.floor(Math.random() * 1e6)
+    .toString()
+    .padStart(6, "0");
+  return `ZT${Date.now()}${rand}`;
+}
+
+function validateOrderPayload(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Request body must be a JSON object" };
+  }
+
+  const customerName =
+    typeof body.customerName === "string" ? body.customerName.trim() : "";
+  if (!customerName) {
+    return { error: "customerName must be a non-empty string" };
+  }
+
+  const address = typeof body.address === "string" ? body.address.trim() : "";
+  if (!address) {
+    return { error: "address must be a non-empty string" };
+  }
+
+  const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+  if (!/^\d{10}$/.test(phone)) {
+    return { error: "phone must be a 10-digit string" };
+  }
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    return { error: "items must be a non-empty array" };
+  }
+
+  const items = [];
+  for (const item of body.items) {
+    if (!item || typeof item !== "object") {
+      return { error: "each item must be an object" };
+    }
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!name) {
+      return { error: "each item requires a non-empty name" };
+    }
+    const price = typeof item.price === "number" ? item.price : Number.NaN;
+    if (!Number.isFinite(price) || price < 0) {
+      return { error: "each item requires a finite price >= 0" };
+    }
+    const quantity =
+      typeof item.quantity === "number" && Number.isInteger(item.quantity)
+        ? item.quantity
+        : Number.NaN;
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      return { error: "each item requires a positive integer quantity >= 1" };
+    }
+    items.push({ name, price, quantity });
+  }
+
+  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const freeDelivery = subtotal >= 5000;
+
+  return {
+    order: {
+      orderId: createOrderId(),
+      customerName,
+      address,
+      phone,
+      items,
+      subtotal,
+      freeDelivery,
+      total: subtotal,
+      createdAt: new Date().toISOString(),
+    },
+  };
+}
+
+async function handleOrdersApi(req, res, segments, ordersStore) {
+  // POST /api/orders
+  if (segments.length === 1 && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      if (err && err.code === "PAYLOAD_TOO_LARGE") {
+        return sendJson(res, 413, { error: "Payload Too Large" });
+      }
+      if (err && err.code === "INVALID_JSON") {
+        return sendJson(res, 400, { error: "Invalid JSON" });
+      }
+      throw err;
+    }
+
+    const result = validateOrderPayload(body);
+    if (result.error) {
+      return sendJson(res, 400, { error: result.error });
+    }
+
+    const created = ordersStore.createOrder(result.order);
+    return sendJson(res, 201, created);
+  }
+
+  // GET/HEAD /api/orders
+  if (segments.length === 1 && (req.method === "GET" || req.method === "HEAD")) {
+    const orders = ordersStore.listOrders();
+    return sendJson(res, 200, { count: orders.length, orders });
+  }
+
+  // GET/HEAD /api/orders/:id
+  if (segments.length === 2 && (req.method === "GET" || req.method === "HEAD")) {
+    const id = decodeSegment(segments[1]);
+    if (id === null) {
+      return sendJson(res, 400, { error: "Invalid order ID encoding" });
+    }
+    const order = ordersStore.getOrderById(id);
+    if (!order) {
+      return sendJson(res, 404, { error: "Order not found" });
+    }
+    return sendJson(res, 200, order);
+  }
+
+  if (segments[0] === "orders") {
+    const allow = segments.length === 1 ? "GET, HEAD, POST" : "GET, HEAD";
+    if (req.method !== "GET" && req.method !== "HEAD" && !(segments.length === 1 && req.method === "POST")) {
+      return sendJson(res, 405, { error: "Method Not Allowed" }, { Allow: allow });
+    }
+    return sendJson(res, 404, { error: "Not Found" });
+  }
+
+  return sendJson(res, 404, { error: "Not Found" });
+}
+
 // --- API -------------------------------------------------------------------
 
-function handleApi(req, res, rawPath, searchParams, products) {
+async function handleApi(req, res, rawPath, searchParams, products, ordersStore) {
+  // "/api/products/" and "/api/products" are the same route.
+  const segments = rawPath.split("/").filter(Boolean).slice(1); // drop "api"
+
+  if (segments[0] === "orders") {
+    return handleOrdersApi(req, res, segments, ordersStore);
+  }
+
   // HEAD mirrors GET per RFC 9110 (same headers, no body) so uptime monitors
   // and curl -I can probe /api/health without a full GET.
   if (req.method !== "GET" && req.method !== "HEAD") {
     return sendJson(res, 405, { error: "Method Not Allowed" }, { Allow: "GET, HEAD" });
   }
-
-  // "/api/products/" and "/api/products" are the same route.
-  const segments = rawPath.split("/").filter(Boolean).slice(1); // drop "api"
 
   if (segments.length === 1 && segments[0] === "health") {
     return sendJson(res, 200, {
@@ -372,6 +559,9 @@ export function createServer(options = {}) {
   const root = path.resolve(options.root || DEFAULT_ROOT);
   const products = options.products || defaultProducts;
   const logger = typeof options.logger === "function" ? options.logger : null;
+  const ordersStore =
+    options.ordersStore ||
+    createOrdersStore(options.ordersFilePath ? { filePath: options.ordersFilePath } : {});
 
   return http.createServer(async (req, res) => {
     // Use the raw path, not url.pathname: the URL parser silently resolves
@@ -393,7 +583,7 @@ export function createServer(options = {}) {
     try {
       const searchParams = new URL(rawUrl, "http://localhost").searchParams;
       if (rawPath === "/api" || rawPath.startsWith("/api/")) {
-        return handleApi(req, res, rawPath, searchParams, products);
+        return await handleApi(req, res, rawPath, searchParams, products, ordersStore);
       }
       return await handleStatic(req, res, rawPath, root);
     } catch {
