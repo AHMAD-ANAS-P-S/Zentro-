@@ -47,7 +47,9 @@ test("POST /api/orders creates an order with server-side totals (#92)", async ()
   assert.equal(res.status, 201);
   const order = await res.json();
 
+  assert.equal(res.headers.get("location"), `/api/orders/${order.orderId}`);
   assert.match(order.orderId, /^ZT\d+$/);
+  assert.equal(order.status, "confirmed");
   assert.equal(order.customerName, "Demo Shopper");
   assert.equal(order.address, "12 MG Road, Bengaluru");
   assert.equal(order.phone, "9876543210");
