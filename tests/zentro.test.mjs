@@ -5,25 +5,39 @@ import vm from "node:vm";
 import assert from "node:assert/strict";
 import { loadHtmlApp } from "./helpers/dom-harness.mjs";
 
-test("index.html: enterWorld validates empty name, empty phone, and phone length", () => {
+test("index.html: enterWorld validates empty name, empty phone, and phone length inline without alert()", () => {
   const app = loadHtmlApp("index.html");
   const { document, window, localStorage, alerts, context } = app;
+  const nameInput = document.getElementById("nameInput");
+  const phoneInput = document.getElementById("phoneInput");
+  const loginError = document.getElementById("login-error");
+  nameInput.focus = () => { document.activeElement = nameInput; };
+  phoneInput.focus = () => { document.activeElement = phoneInput; };
 
-  document.getElementById("nameInput").value = "";
-  document.getElementById("phoneInput").value = "9876543210";
+  nameInput.value = "";
+  phoneInput.value = "9876543210";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter your full name");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter your full name");
+  assert.equal(nameInput.classList.contains("input-error"), true);
+  assert.equal(document.activeElement, nameInput);
   assert.equal(window.location.href, "index.html");
 
-  document.getElementById("nameInput").value = "Demo Shopper";
-  document.getElementById("phoneInput").value = "";
+  nameInput.value = "Demo Shopper";
+  phoneInput.value = "";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter your mobile number 📱");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter your mobile number 📱");
+  assert.equal(nameInput.classList.contains("input-error"), false);
+  assert.equal(phoneInput.classList.contains("input-error"), true);
+  assert.equal(document.activeElement, phoneInput);
   assert.equal(window.location.href, "index.html");
 
-  document.getElementById("phoneInput").value = "12345";
+  phoneInput.value = "12345";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter a valid 10-digit mobile number");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
+  assert.equal(phoneInput.classList.contains("input-error"), true);
   assert.equal(localStorage.getItem("userName"), null);
   assert.equal(window.location.href, "index.html");
 });
@@ -31,6 +45,7 @@ test("index.html: enterWorld validates empty name, empty phone, and phone length
 test("index.html: enterWorld rejects non-digit and formatted phone numbers", () => {
   const app = loadHtmlApp("index.html");
   const { document, window, localStorage, alerts, context } = app;
+  const loginError = document.getElementById("login-error");
 
   document.getElementById("nameInput").value = "Demo Shopper";
 
@@ -38,11 +53,40 @@ test("index.html: enterWorld rejects non-digit and formatted phone numbers", () 
     document.getElementById("phoneInput").value = phone;
     context.enterWorld();
 
-    assert.equal(alerts.at(-1), "Please enter a valid 10-digit mobile number");
+    assert.equal(alerts.length, 0);
+    assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
     assert.equal(localStorage.getItem("userName"), null);
     assert.equal(localStorage.getItem("userPhone"), null);
     assert.equal(window.location.href, "index.html");
   }
+});
+
+test("index.html: typing into nameInput or phoneInput clears #login-error and .input-error (#180)", () => {
+  const app = loadHtmlApp("index.html");
+  const { document, context } = app;
+  const nameInput = document.getElementById("nameInput");
+  const phoneInput = document.getElementById("phoneInput");
+  const loginError = document.getElementById("login-error");
+
+  nameInput.value = "";
+  phoneInput.value = "9876543210";
+  context.enterWorld();
+  assert.equal(loginError.textContent, "Please enter your full name");
+  assert.equal(nameInput.classList.contains("input-error"), true);
+
+  nameInput.value = "A";
+  nameInput.dispatchEvent({ type: "input" });
+  assert.equal(loginError.textContent, "");
+  assert.equal(nameInput.classList.contains("input-error"), false);
+
+  phoneInput.value = "123";
+  context.enterWorld();
+  assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
+  assert.equal(phoneInput.classList.contains("input-error"), true);
+
+  phoneInput.dispatchEvent({ type: "input" });
+  assert.equal(loginError.textContent, "");
+  assert.equal(phoneInput.classList.contains("input-error"), false);
 });
 
 test("index.html: enterWorld stores user details and redirects to home.html on valid input", () => {
@@ -54,6 +98,7 @@ test("index.html: enterWorld stores user details and redirects to home.html on v
   context.enterWorld();
 
   assert.equal(alerts.length, 0);
+  assert.equal(document.getElementById("login-error").textContent, "");
   assert.equal(localStorage.getItem("userName"), "Demo Shopper");
   assert.equal(localStorage.getItem("userPhone"), "9876543210");
   assert.equal(window.location.href, "home.html");
