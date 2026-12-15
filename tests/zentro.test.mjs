@@ -1252,3 +1252,15 @@ test("home.html: an unrelated storage event leaves the cart untouched", () => {
   assert.equal(document.getElementById("cart-count").innerText, 2);
   assert.equal(document.getElementById("cart-total").innerText, "Total: ₹598");
 });
+
+test("storefront HTML pages contain a single <main> landmark (#182)", () => {
+  for (const file of ["index.html", "home.html", "checkout.html", "success.html", "404.html"]) {
+    const html = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    const matches = html.match(/<main(?:\s|>)/gi) ?? [];
+    assert.equal(
+      matches.length,
+      1,
+      `Expected ${file} to have exactly one <main> element, found ${matches.length}`
+    );
+  }
+});
