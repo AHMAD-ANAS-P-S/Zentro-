@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "../server/server.mjs";
+import { createOrdersStore } from "../server/orders-store.mjs";
 
 let server;
 let base;
@@ -60,7 +61,42 @@ test("POST /api/orders creates an order with server-side totals (#92)", async ()
   assert.ok(!Number.isNaN(Date.parse(order.createdAt)));
   assert.deepEqual(order.items, [{ name: "Smart Watch", price: 4999, quantity: 2 }]);
   assert.equal(fs.existsSync(ordersFilePath), true);
+  assert.deepEqual(fs.readdirSync(tempDir), ["orders.json"]);
 });
+
+for (const stage of ["write", "rename"]) {
+  test(`a failed ${stage} preserves the previous orders and removes the temporary file (#190)`, (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zentro-save-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const filePath = path.join(dir, "orders.json");
+    const store = createOrdersStore({ filePath });
+    store.createOrder({ orderId: "ZT1" });
+    const original = fs.readFileSync(filePath, "utf8");
+    const failure = new Error(`simulated ${stage} failure`);
+
+    if (stage === "write") {
+      const write = fs.writeFileSync;
+      t.mock.method(fs, "writeFileSync", (target) => {
+        write(target, "partial");
+        throw failure;
+      });
+    } else {
+      t.mock.method(fs, "renameSync", (source, destination) => {
+        assert.equal(path.dirname(source), dir);
+        assert.match(source, /\.tmp$/);
+        assert.equal(destination, filePath);
+        assert.deepEqual(JSON.parse(fs.readFileSync(source, "utf8")).orders, [
+          { orderId: "ZT1" }, { orderId: "ZT2" },
+        ]);
+        throw failure;
+      });
+    }
+
+    assert.throws(() => store.createOrder({ orderId: "ZT2" }), (err) => err === failure);
+    assert.equal(fs.readFileSync(filePath, "utf8"), original);
+    assert.deepEqual(fs.readdirSync(dir), ["orders.json"]);
+  });
+}
 
 test("POST /api/orders sets freeDelivery false below the ₹5,000 threshold (#92)", async () => {
   const res = await postOrder(
