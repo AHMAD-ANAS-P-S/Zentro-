@@ -207,6 +207,7 @@ function validateOrderPayload(body) {
       subtotal,
       freeDelivery,
       total: subtotal,
+      status: "confirmed",
       createdAt: new Date().toISOString(),
     },
   };
@@ -234,7 +235,9 @@ async function handleOrdersApi(req, res, segments, ordersStore) {
     }
 
     const created = ordersStore.createOrder(result.order);
-    return sendJson(res, 201, created);
+    return sendJson(res, 201, created, {
+      Location: `/api/orders/${created.orderId}`,
+    });
   }
 
   // GET/HEAD /api/orders
