@@ -72,10 +72,21 @@ export function createOrdersStore(options = {}) {
     return order;
   }
 
+  function deleteOrder(orderId) {
+    if (typeof orderId !== "string" || !orderId) return null;
+    const store = readOrders();
+    const index = store.orders.findIndex((order) => order && order.orderId === orderId);
+    if (index === -1) return null;
+    const [removed] = store.orders.splice(index, 1);
+    writeOrders(store);
+    return removed;
+  }
+
   return {
     filePath,
     listOrders,
     getOrderById,
     createOrder,
+    deleteOrder,
   };
 }

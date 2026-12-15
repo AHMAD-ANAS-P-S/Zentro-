@@ -184,3 +184,25 @@ test("GET /api/orders supports ?phone= filtering and ?page=/&limit= pagination (
     error: "page and limit must be positive integers",
   });
 });
+
+test("DELETE /api/orders/:id deletes an existing order and returns 404/405 properly (#188)", async () => {
+  const created = await (await postOrder(validPayload({ customerName: "Delete Target" }))).json();
+
+  const methodRes = await fetch(`${base}/api/orders/${created.orderId}`, { method: "PUT" });
+  assert.equal(methodRes.status, 405);
+  assert.equal(methodRes.headers.get("allow"), "GET, HEAD, DELETE");
+  assert.deepEqual(await methodRes.json(), { error: "Method Not Allowed" });
+
+  const delRes = await fetch(`${base}/api/orders/${created.orderId}`, { method: "DELETE" });
+  assert.equal(delRes.status, 200);
+  const body = await delRes.json();
+  assert.equal(body.deleted, true);
+  assert.equal(body.order.orderId, created.orderId);
+
+  const afterGet = await fetch(`${base}/api/orders/${created.orderId}`);
+  assert.equal(afterGet.status, 404);
+
+  const missingDel = await fetch(`${base}/api/orders/${created.orderId}`, { method: "DELETE" });
+  assert.equal(missingDel.status, 404);
+  assert.deepEqual(await missingDel.json(), { error: "Order not found" });
+});
