@@ -1179,16 +1179,20 @@ function searchProducts(){
 
     products.forEach(function(product){
         const titleEl = product.querySelector("h3");
-        const fullTitle = titleEl.innerText;
+        let fullTitle = titleEl.getAttribute("data-title");
+        if (!fullTitle) {
+            fullTitle = titleEl.innerText.trim();
+            titleEl.setAttribute("data-title", fullTitle);
+        }
         const visible = fullTitle.toLowerCase().includes(input);
         product.style.display = visible ? "block" : "none";
         if(visible) matches++;
 
         // Rebuild the title button with a <mark> around the matched part.
         // Safe DOM nodes only: product names may contain user-controlled text
-        // and must never be parsed as HTML. innerText always yields the full
-        // concatenated title (mark included), so rebuilding is idempotent and
-        // an empty query restores the plain text title.
+        // and must never be parsed as HTML. The original title is cached on
+        // data-title so hidden cards never introduce stray whitespace or force
+        // repeated innerText layout reflows.
         const target = titleEl.querySelector("button") || titleEl;
         setTitleTextWithHighlight(target, fullTitle, input);
     });
