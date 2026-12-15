@@ -289,9 +289,27 @@ async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
     return sendJson(res, 200, order);
   }
 
+  // DELETE /api/orders/:id
+  if (segments.length === 2 && req.method === "DELETE") {
+    const id = decodeSegment(segments[1]);
+    if (id === null) {
+      return sendJson(res, 400, { error: "Invalid order ID encoding" });
+    }
+    const deleted = ordersStore.deleteOrder(id);
+    if (!deleted) {
+      return sendJson(res, 404, { error: "Order not found" });
+    }
+    return sendJson(res, 200, { deleted: true, order: deleted });
+  }
+
   if (segments[0] === "orders") {
-    const allow = segments.length === 1 ? "GET, HEAD, POST" : "GET, HEAD";
-    if (req.method !== "GET" && req.method !== "HEAD" && !(segments.length === 1 && req.method === "POST")) {
+    const allow = segments.length === 1 ? "GET, HEAD, POST" : "GET, HEAD, DELETE";
+    if (
+      req.method !== "GET" &&
+      req.method !== "HEAD" &&
+      !(segments.length === 1 && req.method === "POST") &&
+      !(segments.length === 2 && req.method === "DELETE")
+    ) {
       return sendJson(res, 405, { error: "Method Not Allowed" }, { Allow: allow });
     }
     return sendJson(res, 404, { error: "Not Found" });
