@@ -792,3 +792,43 @@ test("GET /api/products/featured returns highest-priced featured products with o
   assert.equal(byId.status, 200);
   assert.equal((await byId.json()).id, "macbook-air");
 });
+
+test("GET /api/products supports comma-separated ?category= and bulk ?ids= lookup (#172)", async () => {
+  const multiCat = await (await fetch(`${base}/api/products?category=watches,footwear`)).json();
+  assert.equal(multiCat.count, 6);
+  assert.ok(multiCat.products.every((p) => p.category === "watches" || p.category === "footwear"));
+
+  const withSpaces = await (await fetch(`${base}/api/products?category= Watches , , FOOTWEAR `)).json();
+  assert.equal(withSpaces.count, 6);
+
+  const sortedRange = await (
+    await fetch(`${base}/api/products?category=watches,footwear&minPrice=2000&sort=price_asc`)
+  ).json();
+  assert.ok(sortedRange.count > 0);
+  assert.ok(sortedRange.products.every((p) => (p.category === "watches" || p.category === "footwear") && p.price >= 2000));
+  for (let i = 1; i < sortedRange.products.length; i += 1) {
+    assert.ok(sortedRange.products[i - 1].price <= sortedRange.products[i].price);
+  }
+
+  const byIds = await (await fetch(`${base}/api/products?ids=iphone-16,smart-watch`)).json();
+  assert.equal(byIds.count, 2);
+  assert.deepEqual(
+    byIds.products.map((p) => p.id),
+    ["iphone-16", "smart-watch"]
+  );
+
+  const partialIds = await (await fetch(`${base}/api/products?ids=iphone-16, ,does-not-exist`)).json();
+  assert.equal(partialIds.count, 1);
+  assert.equal(partialIds.products[0].id, "iphone-16");
+
+  const missingIds = await (await fetch(`${base}/api/products?ids=does-not-exist`)).json();
+  assert.equal(missingIds.count, 0);
+  assert.deepEqual(missingIds.products, []);
+
+  const pagedIds = await (
+    await fetch(`${base}/api/products?ids=iphone-16,smart-watch,headphones&page=2&limit=2`)
+  ).json();
+  assert.equal(pagedIds.total, 3);
+  assert.equal(pagedIds.count, 1);
+  assert.equal(pagedIds.products[0].id, "headphones");
+});
