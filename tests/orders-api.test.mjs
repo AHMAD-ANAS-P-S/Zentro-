@@ -153,3 +153,32 @@ test("unsupported methods on /api/orders return 405 (#92)", async () => {
   assert.equal(res.headers.get("allow"), "GET, HEAD, POST");
   assert.deepEqual(await res.json(), { error: "Method Not Allowed" });
 });
+
+test("GET /api/orders supports ?phone= filtering and ?page=/&limit= pagination (#189)", async () => {
+  const targetPhone = "9123456789";
+  await postOrder(validPayload({ customerName: "Phone A", phone: targetPhone }));
+  await postOrder(validPayload({ customerName: "Phone B", phone: targetPhone }));
+  await postOrder(validPayload({ customerName: "Other", phone: "9000000000" }));
+
+  const filteredRes = await fetch(`${base}/api/orders?phone=${targetPhone}`);
+  assert.equal(filteredRes.status, 200);
+  const filteredBody = await filteredRes.json();
+  assert.equal(filteredBody.count, 2);
+  assert.ok(filteredBody.orders.every((order) => order.phone === targetPhone));
+
+  const pageRes = await fetch(`${base}/api/orders?phone=${targetPhone}&page=2&limit=1`);
+  assert.equal(pageRes.status, 200);
+  const pageBody = await pageRes.json();
+  assert.equal(pageBody.count, 1);
+  assert.equal(pageBody.total, 2);
+  assert.equal(pageBody.page, 2);
+  assert.equal(pageBody.limit, 1);
+  assert.equal(pageBody.totalPages, 2);
+  assert.equal(pageBody.orders[0].customerName, "Phone A");
+
+  const badPage = await fetch(`${base}/api/orders?page=0&limit=2`);
+  assert.equal(badPage.status, 400);
+  assert.deepEqual(await badPage.json(), {
+    error: "page and limit must be positive integers",
+  });
+});
