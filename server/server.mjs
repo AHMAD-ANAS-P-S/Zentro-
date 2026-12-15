@@ -431,6 +431,25 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
     });
   }
 
+  if (segments[0] === "products" && segments.length === 2 && segments[1] === "featured") {
+    const limitParam = searchParams.get("limit");
+    const limit = limitParam === null ? 4 : parsePositiveInt(limitParam);
+    if (limit === null) {
+      return sendJson(res, 400, { error: "limit must be a positive integer" });
+    }
+
+    const featured = products
+      .filter((p) => p && typeof p === "object" && typeof p.price === "number" && Number.isFinite(p.price))
+      .slice()
+      .sort((a, b) => b.price - a.price)
+      .slice(0, limit);
+
+    return sendJson(res, 200, {
+      count: featured.length,
+      products: featured,
+    });
+  }
+
   if (segments[0] === "products" && segments.length === 2) {
     const id = decodeSegment(segments[1]);
     // Malformed percent-encoding is a client syntax error, not a missing id.

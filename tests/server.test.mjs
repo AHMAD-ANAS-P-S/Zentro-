@@ -657,3 +657,37 @@ test("static assets return ETag and Cache-Control and honor If-None-Match with 3
   assert.equal(api.status, 200);
   assert.equal(api.headers["cache-control"], "no-store");
 });
+
+test("GET /api/products/featured returns highest-priced featured products with optional ?limit= (#173)", async () => {
+  const res = await fetch(`${base}/api/products/featured`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.count, 4);
+  assert.equal(body.products.length, 4);
+  assert.equal(body.products[0].id, "macbook-air");
+  assert.equal(body.products[0].price, 99999);
+  for (let i = 1; i < body.products.length; i += 1) {
+    assert.ok(body.products[i - 1].price >= body.products[i].price);
+  }
+
+  const limited = await (await fetch(`${base}/api/products/featured?limit=2`)).json();
+  assert.equal(limited.count, 2);
+  assert.deepEqual(
+    limited.products.map((p) => p.id),
+    ["macbook-air", "iphone-16"]
+  );
+
+  for (const invalid of ["0", "-1", "abc"]) {
+    const bad = await fetch(`${base}/api/products/featured?limit=${invalid}`);
+    assert.equal(bad.status, 400);
+    assert.deepEqual(await bad.json(), { error: "limit must be a positive integer" });
+  }
+
+  const headRes = await rawRequest("/api/products/featured", { method: "HEAD" });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.body, "");
+
+  const byId = await fetch(`${base}/api/products/macbook-air`);
+  assert.equal(byId.status, 200);
+  assert.equal((await byId.json()).id, "macbook-air");
+});
