@@ -1264,3 +1264,32 @@ test("storefront HTML pages contain a single <main> landmark (#182)", () => {
     );
   }
 });
+
+test("home.html: #cart-sidebar and #product-popup declare dialog ARIA semantics and toggle aria-hidden (#179)", () => {
+  const html = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(
+    html,
+    /<div id="cart-sidebar" role="dialog" aria-modal="true" aria-labelledby="cart-title" aria-hidden="true">/
+  );
+  assert.match(html, /<h2 id="cart-title">/);
+  assert.match(
+    html,
+    /<div id="product-popup" role="dialog" aria-modal="true" aria-labelledby="popup-title" aria-hidden="true">/
+  );
+  assert.match(html, /<span id="cart-count" aria-live="polite">/);
+
+  const app = loadHtmlApp("home.html");
+  const { document, context, productCards } = app;
+  const sidebar = document.getElementById("cart-sidebar");
+  const popup = document.getElementById("product-popup");
+
+  context.openCart();
+  assert.equal(sidebar.getAttribute("aria-hidden"), "false");
+  context.closeCart();
+  assert.equal(sidebar.getAttribute("aria-hidden"), "true");
+
+  context.showProduct(productCards[0]);
+  assert.equal(popup.getAttribute("aria-hidden"), "false");
+  context.closePopup();
+  assert.equal(popup.getAttribute("aria-hidden"), "true");
+});
