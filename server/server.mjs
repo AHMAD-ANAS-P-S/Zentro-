@@ -212,7 +212,7 @@ function validateOrderPayload(body) {
   };
 }
 
-async function handleOrdersApi(req, res, segments, ordersStore) {
+async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
   // POST /api/orders
   if (segments.length === 1 && req.method === "POST") {
     let body;
@@ -239,8 +239,38 @@ async function handleOrdersApi(req, res, segments, ordersStore) {
 
   // GET/HEAD /api/orders
   if (segments.length === 1 && (req.method === "GET" || req.method === "HEAD")) {
-    const orders = ordersStore.listOrders();
-    return sendJson(res, 200, { count: orders.length, orders });
+    const phone = (searchParams.get("phone") || "").trim();
+    const orders = phone
+      ? ordersStore.listOrders().filter((order) => order && order.phone === phone)
+      : ordersStore.listOrders();
+
+    const pageParam = searchParams.get("page");
+    const limitParam = searchParams.get("limit");
+    if (pageParam === null && limitParam === null) {
+      return sendJson(res, 200, { count: orders.length, orders });
+    }
+
+    const page = pageParam === null ? 1 : parsePositiveInt(pageParam);
+    const limit = limitParam === null ? 8 : parsePositiveInt(limitParam);
+    if (page === null || limit === null) {
+      return sendJson(res, 400, {
+        error: "page and limit must be positive integers",
+      });
+    }
+
+    const total = orders.length;
+    const totalPages = Math.ceil(total / limit);
+    const start = (page - 1) * limit;
+    const pageOrders = orders.slice(start, start + limit);
+
+    return sendJson(res, 200, {
+      count: pageOrders.length,
+      total,
+      page,
+      limit,
+      totalPages,
+      orders: pageOrders,
+    });
   }
 
   // GET/HEAD /api/orders/:id
@@ -274,7 +304,7 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
   const segments = rawPath.split("/").filter(Boolean).slice(1); // drop "api"
 
   if (segments[0] === "orders") {
-    return handleOrdersApi(req, res, segments, ordersStore);
+    return handleOrdersApi(req, res, segments, searchParams, ordersStore);
   }
 
   // HEAD mirrors GET per RFC 9110 (same headers, no body) so uptime monitors
