@@ -3,6 +3,7 @@
 // Default file: server/data/orders.json (gitignored). Tests should pass a
 // path under os.tmpdir() so the working tree stays clean.
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,7 +53,24 @@ export function createOrdersStore(options = {}) {
   function writeOrders(store) {
     ensureParentDir();
     const payload = `${JSON.stringify({ orders: store.orders }, null, 2)}\n`;
-    fs.writeFileSync(filePath, payload, "utf8");
+    // Keep the snapshot on the same filesystem so rename can replace it atomically.
+    const tempPath = `${filePath}.${randomUUID()}.tmp`;
+    const fd = fs.openSync(tempPath, "wx", 0o600);
+    try {
+      try {
+        fs.writeFileSync(fd, payload, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tempPath, filePath);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // A cleanup error should not hide the original save failure.
+      }
+      throw err;
+    }
   }
 
   function listOrders() {
