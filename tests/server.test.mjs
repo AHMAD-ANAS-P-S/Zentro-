@@ -793,6 +793,58 @@ test("GET /api/products/featured returns highest-priced featured products with o
   assert.equal((await byId.json()).id, "macbook-air");
 });
 
+test("CORS headers and OPTIONS preflight are opt-in via createServer({ corsOrigin }) (#174)", async (t) => {
+  // Default server omits CORS headers and returns 405 on OPTIONS.
+  const defaultGet = await rawRequest("/api/health");
+  assert.equal(defaultGet.headers["access-control-allow-origin"], undefined);
+  const defaultOptions = await rawRequest("/api/products", { method: "OPTIONS" });
+  assert.equal(defaultOptions.status, 405);
+
+  const corsServer = createServer({ corsOrigin: "http://localhost:5500" });
+  await new Promise((resolve) => corsServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => corsServer.close(resolve)));
+  const corsPort = corsServer.address().port;
+
+  const getRes = await rawRequest("/api/health", { port: corsPort });
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(getRes.headers["access-control-allow-methods"], "GET, HEAD, OPTIONS");
+  assert.equal(getRes.headers.vary, "Origin");
+
+  // Large gzipped JSON response preserves both Vary: Origin and Accept-Encoding.
+  const gzipCors = await rawRequest("/api/products", {
+    port: corsPort,
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipCors.status, 200);
+  assert.equal(gzipCors.headers["content-encoding"], "gzip");
+  assert.equal(gzipCors.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(gzipCors.headers.vary, "Origin, Accept-Encoding");
+  assert.equal(JSON.parse(gunzipSync(gzipCors.rawBody).toString("utf8")).products.length, products.length);
+
+  // Wildcard corsOrigin omits Vary: Origin, so gzipped JSON only sets Vary: Accept-Encoding.
+  const wildcardServer = createServer({ corsOrigin: "*" });
+  await new Promise((resolve) => wildcardServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => wildcardServer.close(resolve)));
+  const wildcardPort = wildcardServer.address().port;
+  const gzipWildcard = await rawRequest("/api/products", {
+    port: wildcardPort,
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipWildcard.status, 200);
+  assert.equal(gzipWildcard.headers["content-encoding"], "gzip");
+  assert.equal(gzipWildcard.headers["access-control-allow-origin"], "*");
+  assert.equal(gzipWildcard.headers.vary, "Accept-Encoding");
+
+  const preflight = await rawRequest("/api/products", { method: "OPTIONS", port: corsPort });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.body, "");
+  assert.equal(preflight.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(preflight.headers["access-control-allow-methods"], "GET, HEAD, OPTIONS");
+  assert.equal(preflight.headers["access-control-allow-headers"], "Content-Type");
+  assert.equal(preflight.headers.vary, "Origin");
+});
+
 test("GET /api/products supports comma-separated ?category= and bulk ?ids= lookup (#172)", async () => {
   const multiCat = await (await fetch(`${base}/api/products?category=watches,footwear`)).json();
   assert.equal(multiCat.count, 6);
