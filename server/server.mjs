@@ -432,7 +432,17 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
 
   if (segments[0] === "products" && segments.length === 1) {
     const q = (searchParams.get("q") || "").trim().toLowerCase();
-    const category = (searchParams.get("category") || "").trim().toLowerCase();
+    const categoryTokens = (searchParams.get("category") || "")
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean);
+    const categoriesSet = categoryTokens.length > 0 ? new Set(categoryTokens) : null;
+
+    const idTokens = (searchParams.get("ids") || "")
+      .split(",")
+      .map((token) => token.trim())
+      .filter(Boolean);
+    const idsSet = idTokens.length > 0 ? new Set(idTokens) : null;
 
     const rawMinPrice = searchParams.get("minPrice");
     const rawMaxPrice = searchParams.get("maxPrice");
@@ -462,6 +472,7 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
       if (p === null || typeof p !== "object") return false;
       const name = typeof p.name === "string" ? p.name.toLowerCase() : "";
       const cat = typeof p.category === "string" ? p.category.trim().toLowerCase() : "";
+      const id = typeof p.id === "string" ? p.id : "";
       const matchesPrice =
         minPrice === null && maxPrice === null
           ? true
@@ -469,7 +480,12 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
             Number.isFinite(p.price) &&
             (minPrice === null || p.price >= minPrice) &&
             (maxPrice === null || p.price <= maxPrice);
-      return (!q || name.includes(q)) && (!category || cat === category) && matchesPrice;
+      return (
+        (!q || name.includes(q)) &&
+        (!categoriesSet || categoriesSet.has(cat)) &&
+        (!idsSet || idsSet.has(id)) &&
+        matchesPrice
+      );
     });
 
     if (sortParam) {
