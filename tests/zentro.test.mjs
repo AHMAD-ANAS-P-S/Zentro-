@@ -1265,6 +1265,39 @@ test("storefront HTML pages contain a single <main> landmark (#182)", () => {
   }
 });
 
+test("issue #13: index.html and home.html inputs have sr-only labels", () => {
+  const index = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(index, /<label class="sr-only" for="nameInput">/);
+  assert.match(index, /<label class="sr-only" for="phoneInput">/);
+  assert.match(home, /<label class="sr-only" for="searchInput">/);
+});
+
+test("issue #13: checkout.html inputs have ids and sr-only labels", () => {
+  const checkout = fs.readFileSync(path.join(process.cwd(), "checkout.html"), "utf8");
+  assert.match(checkout, /<label class="sr-only" for="name">/);
+  assert.match(checkout, /id="address"/);
+  assert.match(checkout, /<label class="sr-only" for="address">/);
+  assert.match(checkout, /id="phone"/);
+  assert.match(checkout, /<label class="sr-only" for="phone">/);
+});
+
+test("issue #13: .sr-only is defined and images keep alt text", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  const index = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+  const checkout = fs.readFileSync(path.join(process.cwd(), "checkout.html"), "utf8");
+  assert.match(css, /\.sr-only\s*\{/);
+  assert.match(index, /\.sr-only\s*\{/);
+  assert.match(checkout, /\.sr-only\s*\{/);
+  for (const file of ["index.html", "home.html", "checkout.html"]) {
+    const html = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    const images = html.match(/<img\b[^>]*>/gi) ?? [];
+    for (const image of images) {
+      assert.match(image, /\balt=/, `${file}: image without alt: ${image}`);
+    }
+  }
+});
+
 test("home.html: #cart-sidebar and #product-popup declare dialog ARIA semantics and toggle aria-hidden (#179)", () => {
   const html = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
   assert.match(
