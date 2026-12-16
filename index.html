@@ -101,6 +101,19 @@ font-weight:600;
 margin-right:10px;
 }
 
+input.input-error{
+box-shadow:0 0 0 2px rgba(255,107,107,.75);
+border-radius:8px;
+}
+
+.login-error{
+min-height:20px;
+margin:-6px 0 14px;
+font-size:.88rem;
+color:#ff9b9b;
+text-align:left;
+}
+
 input{
 
 width:100%;
@@ -531,6 +544,8 @@ oninput="this.value=this.value.replace(/[^0-9]/g,'')">
 
 </div>
 
+<p id="login-error" class="login-error" role="alert" aria-live="assertive"></p>
+
 <button type="button" onclick="enterWorld()">
 Enter The Shopping World 🚀
 </button>
@@ -547,24 +562,55 @@ Secure Login Powered by Zentro
 <script src="storage.js"></script>
 <script>
 
+function showLoginError(message, field){
+    const errorEl = document.getElementById("login-error");
+    if(errorEl){
+        errorEl.textContent = message;
+    }
+    if(field){
+        field.classList.add("input-error");
+        if(typeof field.focus === "function"){
+            field.focus();
+        }
+    }
+}
+
+function clearLoginError(){
+    const errorEl = document.getElementById("login-error");
+    if(errorEl){
+        errorEl.textContent = "";
+    }
+    const nameEl = document.getElementById("nameInput");
+    const phoneEl = document.getElementById("phoneInput");
+    if(nameEl){
+        nameEl.classList.remove("input-error");
+    }
+    if(phoneEl){
+        phoneEl.classList.remove("input-error");
+    }
+}
+
 function enterWorld(){
 
-    let fullName = document.getElementById("nameInput").value.trim();
+    const nameEl = document.getElementById("nameInput");
+    const phoneEl = document.getElementById("phoneInput");
+    let fullName = nameEl.value.trim();
+    let phone = phoneEl.value.trim();
 
-    let phone = document.getElementById("phoneInput").value.trim();
+    clearLoginError();
 
     if(fullName === ""){
-        alert("Please enter your full name");
+        showLoginError("Please enter your full name", nameEl);
         return;
     }
 
     if(phone === ""){
-        alert("Please enter your mobile number 📱");
+        showLoginError("Please enter your mobile number 📱", phoneEl);
         return;
     }
 
     if(!/^\d{10}$/.test(phone)){
-        alert("Please enter a valid 10-digit mobile number");
+        showLoginError("Please enter a valid 10-digit mobile number", phoneEl);
         return;
     }
 
@@ -591,6 +637,8 @@ nameInput.addEventListener("focus", () => {
 });
 nameInput.addEventListener("input", () => {
 
+    clearLoginError();
+
     bot.animate(
         [
             { transform: "rotate(-10deg) translateY(0px)" },
@@ -612,6 +660,8 @@ phoneInput.addEventListener("focus", () => {
     bot.style.transform = "rotate(10deg) scale(1.08)";
 });
 phoneInput.addEventListener("input", () => {
+
+    clearLoginError();
 
     bot.animate(
         [
