@@ -4,6 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { createServer } from "../server/server.mjs";
 import { products } from "../server/products.mjs";
 
@@ -31,9 +32,10 @@ function rawRequest(requestPath, { method = "GET", port: targetPort = port, head
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
-        res.on("end", () =>
-          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") })
-        );
+        res.on("end", () => {
+          const rawBody = Buffer.concat(chunks);
+          resolve({ status: res.statusCode, headers: res.headers, body: rawBody.toString("utf8"), rawBody });
+        });
       }
     );
     req.on("error", reject);
@@ -656,6 +658,96 @@ test("static assets return ETag and Cache-Control and honor If-None-Match with 3
   const api = await rawRequest("/api/health");
   assert.equal(api.status, 200);
   assert.equal(api.headers["cache-control"], "no-store");
+});
+
+test("GET /api/products supports ?minPrice, ?maxPrice, and ?sort query params (#103)", async () => {
+  const ranged = await (await fetch(`${base}/api/products?minPrice=3000&maxPrice=10000`)).json();
+  assert.ok(ranged.count > 0);
+  assert.ok(ranged.products.every((p) => p.price >= 3000 && p.price <= 10000));
+
+  const priceAsc = await (await fetch(`${base}/api/products?minPrice=2000&maxPrice=7000&sort=price_asc`)).json();
+  for (let i = 1; i < priceAsc.products.length; i += 1) {
+    assert.ok(priceAsc.products[i - 1].price <= priceAsc.products[i].price);
+  }
+
+  const priceDesc = await (await fetch(`${base}/api/products?category=electronics&sort=price_desc`)).json();
+  assert.equal(priceDesc.products[0].id, "macbook-air");
+  for (let i = 1; i < priceDesc.products.length; i += 1) {
+    assert.ok(priceDesc.products[i - 1].price >= priceDesc.products[i].price);
+  }
+
+  const nameAsc = await (await fetch(`${base}/api/products?q=watch&sort=name_asc`)).json();
+  assert.deepEqual(
+    nameAsc.products.map((p) => p.name),
+    ["Apple Watch", "Luxury Watch", "Smart Watch"]
+  );
+
+  const nameDesc = await (await fetch(`${base}/api/products?q=watch&sort=name_desc`)).json();
+  assert.deepEqual(
+    nameDesc.products.map((p) => p.name),
+    ["Smart Watch", "Luxury Watch", "Apple Watch"]
+  );
+
+  // Original frozen catalog order remains untouched.
+  assert.equal(products[0].id, "iphone-16");
+
+  for (const query of ["minPrice=-1", "maxPrice=abc", "minPrice=5000&maxPrice=1000", "sort=invalid"]) {
+    const bad = await fetch(`${base}/api/products?${query}`);
+    assert.equal(bad.status, 400, query);
+    const errBody = await bad.json();
+    assert.equal(typeof errBody.error, "string");
+  }
+});
+
+test("gzip compression applies to large JSON and static text responses when Accept-Encoding: gzip (#175)", async () => {
+  const plainJson = await rawRequest("/api/products");
+  assert.equal(plainJson.headers["content-encoding"], undefined);
+
+  const gzipJson = await rawRequest("/api/products", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipJson.status, 200);
+  assert.equal(gzipJson.headers["content-encoding"], "gzip");
+  assert.equal(gzipJson.headers.vary, "Accept-Encoding");
+  assert.ok(gzipJson.rawBody.length < plainJson.rawBody.length);
+  assert.equal(gunzipSync(gzipJson.rawBody).toString("utf8"), plainJson.body);
+
+  const plainHtml = await rawRequest("/home.html");
+  const gzipHtml = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip, deflate" },
+  });
+  assert.equal(gzipHtml.status, 200);
+  assert.equal(gzipHtml.headers["content-encoding"], "gzip");
+  assert.equal(gzipHtml.headers.vary, "Accept-Encoding");
+  assert.ok(gzipHtml.rawBody.length < plainHtml.rawBody.length);
+  assert.equal(gunzipSync(gzipHtml.rawBody).toString("utf8"), plainHtml.body);
+
+  // HEAD and 304 stay empty.
+  const headHtml = await rawRequest("/home.html", {
+    method: "HEAD",
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(headHtml.status, 200);
+  assert.equal(headHtml.rawBody.length, 0);
+
+  const notMod = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip", "if-none-match": plainHtml.headers.etag },
+  });
+  assert.equal(notMod.status, 304);
+  assert.equal(notMod.rawBody.length, 0);
+  assert.equal(notMod.headers["content-encoding"], undefined);
+
+  // Small responses (< 1024 bytes) and binary images are not compressed.
+  const smallHealth = await rawRequest("/api/health", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(smallHealth.headers["content-encoding"], undefined);
+
+  const binaryImg = await rawRequest("/background.jpg", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(binaryImg.status, 200);
+  assert.equal(binaryImg.headers["content-encoding"], undefined);
 });
 
 test("GET /api/products/featured returns highest-priced featured products with optional ?limit= (#173)", async () => {
