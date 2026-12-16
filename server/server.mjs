@@ -68,6 +68,18 @@ const PUBLIC_FILES = new Set([
 ]);
 const PUBLIC_DIRS = ["assets", "screenshots"];
 
+function mergeVaryHeader(existing, token) {
+  const raw = Array.isArray(existing) ? existing.join(", ") : existing ? String(existing) : "";
+  const parts = raw
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (!parts.some((v) => v.toLowerCase() === token.toLowerCase())) {
+    parts.push(token);
+  }
+  return parts.join(", ");
+}
+
 function sendJson(res, status, body, extraHeaders = {}) {
   const rawBuffer = Buffer.from(JSON.stringify(body), "utf8");
   if (res._acceptsGzip && rawBuffer.length >= GZIP_MIN_BYTES) {
@@ -76,7 +88,7 @@ function sendJson(res, status, body, extraHeaders = {}) {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Encoding": "gzip",
       "Content-Length": compressed.length,
-      Vary: "Accept-Encoding",
+      Vary: mergeVaryHeader(res.getHeader("Vary"), "Accept-Encoding"),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       ...extraHeaders,
@@ -677,7 +689,7 @@ async function handleStatic(req, res, rawPath, root) {
         "Content-Type": type,
         "Content-Encoding": "gzip",
         "Content-Length": compressed.length,
-        Vary: "Accept-Encoding",
+        Vary: mergeVaryHeader(res.getHeader("Vary"), "Accept-Encoding"),
         ETag: etag,
         "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
@@ -719,10 +731,26 @@ function parseNonNegativeNumber(raw) {
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
+function buildCorsHeaders(corsOrigin) {
+  if (!corsOrigin) return null;
+  const headers = {
+    "Access-Control-Allow-Origin": corsOrigin,
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  };
+  if (corsOrigin !== "*") {
+    headers.Vary = "Origin";
+  }
+  return headers;
+}
+
 export function createServer(options = {}) {
   const root = path.resolve(options.root || DEFAULT_ROOT);
   const products = options.products || defaultProducts;
   const logger = typeof options.logger === "function" ? options.logger : null;
+  const corsOrigin =
+    typeof options.corsOrigin === "string" && options.corsOrigin.trim() !== ""
+      ? options.corsOrigin.trim()
+      : null;
   const ordersStore =
     options.ordersStore ||
     createOrdersStore(options.ordersFilePath ? { filePath: options.ordersFilePath } : {});
@@ -749,6 +777,19 @@ export function createServer(options = {}) {
       res._isHead = req.method === "HEAD";
       const searchParams = new URL(rawUrl, "http://localhost").searchParams;
       if (rawPath === "/api" || rawPath.startsWith("/api/")) {
+        const corsHeaders = buildCorsHeaders(corsOrigin);
+        if (corsHeaders) {
+          for (const [key, value] of Object.entries(corsHeaders)) {
+            res.setHeader(key, value);
+          }
+          if (req.method === "OPTIONS") {
+            res.writeHead(204, {
+              ...corsHeaders,
+              "Access-Control-Allow-Headers": "Content-Type",
+            });
+            return res.end();
+          }
+        }
         return await handleApi(req, res, rawPath, searchParams, products, ordersStore);
       }
       return await handleStatic(req, res, rawPath, root);
@@ -771,6 +812,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const port = parsePort(process.env.PORT ?? DEFAULT_PORT);
   const server = createServer({
+    corsOrigin: process.env.CORS_ORIGIN || null,
     logger: ({ method, path: reqPath, status, durationMs }) =>
       console.log(`${method} ${reqPath} ${status} (${durationMs}ms)`),
   });
