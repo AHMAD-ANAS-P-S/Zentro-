@@ -1371,3 +1371,29 @@ test("home.html: #cart-sidebar and #product-popup declare dialog ARIA semantics 
   context.closePopup();
   assert.equal(popup.getAttribute("aria-hidden"), "true");
 });
+
+test("home.html: searchProducts caches trimmed data-title and avoids whitespace glitches on hidden cards (#177)", () => {
+  const { document, context, productCards } = loadHtmlApp("home.html");
+  const iphoneTitle = productCards[0].querySelector("h3");
+  iphoneTitle.innerText = "\n  iPhone 16  \n";
+
+  // First search caches the trimmed original title in data-title and hides non-matching cards.
+  document.getElementById("searchInput").value = "watch";
+  context.searchProducts();
+  assert.equal(productCards[0].style.display, "none");
+  assert.equal(iphoneTitle.getAttribute("data-title"), "iPhone 16");
+  assert.equal(iphoneTitle.textContent, "iPhone 16");
+
+  // Simulate hidden-element innerText newline fallback while card is hidden; subsequent search uses cached data-title.
+  iphoneTitle.innerText = "\n  iPhone 16  \n";
+  document.getElementById("searchInput").value = "";
+  context.searchProducts();
+  assert.equal(productCards[0].style.display, "block");
+  assert.equal(iphoneTitle.textContent, "iPhone 16");
+
+  document.getElementById("searchInput").value = "iphone";
+  context.searchProducts();
+  assert.equal(productCards[0].style.display, "block");
+  assert.equal(iphoneTitle.textContent, "iPhone 16");
+  assert.match(iphoneTitle.innerHTML, /<mark>iPhone<\/mark>/);
+});
