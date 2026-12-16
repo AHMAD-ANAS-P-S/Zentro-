@@ -136,7 +136,9 @@ function checkLocalUrl(rawUrl, sourceFile) {
   }
   const target = cleaned.split("#")[0].split("?")[0];
   if (!target) return;
-  const resolved = path.resolve(ROOT, path.dirname(sourceFile), target);
+  const resolved = target.startsWith("/")
+    ? path.resolve(ROOT, target.slice(1))
+    : path.resolve(ROOT, path.dirname(sourceFile), target);
   if (!fs.existsSync(resolved)) {
     fail(`Missing local asset/link target "${cleaned}" referenced in ${sourceFile}`);
   }

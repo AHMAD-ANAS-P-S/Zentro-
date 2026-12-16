@@ -5,25 +5,39 @@ import vm from "node:vm";
 import assert from "node:assert/strict";
 import { loadHtmlApp } from "./helpers/dom-harness.mjs";
 
-test("index.html: enterWorld validates empty name, empty phone, and phone length", () => {
+test("index.html: enterWorld validates empty name, empty phone, and phone length inline without alert()", () => {
   const app = loadHtmlApp("index.html");
   const { document, window, localStorage, alerts, context } = app;
+  const nameInput = document.getElementById("nameInput");
+  const phoneInput = document.getElementById("phoneInput");
+  const loginError = document.getElementById("login-error");
+  nameInput.focus = () => { document.activeElement = nameInput; };
+  phoneInput.focus = () => { document.activeElement = phoneInput; };
 
-  document.getElementById("nameInput").value = "";
-  document.getElementById("phoneInput").value = "9876543210";
+  nameInput.value = "";
+  phoneInput.value = "9876543210";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter your full name");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter your full name");
+  assert.equal(nameInput.classList.contains("input-error"), true);
+  assert.equal(document.activeElement, nameInput);
   assert.equal(window.location.href, "index.html");
 
-  document.getElementById("nameInput").value = "Demo Shopper";
-  document.getElementById("phoneInput").value = "";
+  nameInput.value = "Demo Shopper";
+  phoneInput.value = "";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter your mobile number 📱");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter your mobile number 📱");
+  assert.equal(nameInput.classList.contains("input-error"), false);
+  assert.equal(phoneInput.classList.contains("input-error"), true);
+  assert.equal(document.activeElement, phoneInput);
   assert.equal(window.location.href, "index.html");
 
-  document.getElementById("phoneInput").value = "12345";
+  phoneInput.value = "12345";
   context.enterWorld();
-  assert.equal(alerts.at(-1), "Please enter a valid 10-digit mobile number");
+  assert.equal(alerts.length, 0);
+  assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
+  assert.equal(phoneInput.classList.contains("input-error"), true);
   assert.equal(localStorage.getItem("userName"), null);
   assert.equal(window.location.href, "index.html");
 });
@@ -31,6 +45,7 @@ test("index.html: enterWorld validates empty name, empty phone, and phone length
 test("index.html: enterWorld rejects non-digit and formatted phone numbers", () => {
   const app = loadHtmlApp("index.html");
   const { document, window, localStorage, alerts, context } = app;
+  const loginError = document.getElementById("login-error");
 
   document.getElementById("nameInput").value = "Demo Shopper";
 
@@ -38,11 +53,40 @@ test("index.html: enterWorld rejects non-digit and formatted phone numbers", () 
     document.getElementById("phoneInput").value = phone;
     context.enterWorld();
 
-    assert.equal(alerts.at(-1), "Please enter a valid 10-digit mobile number");
+    assert.equal(alerts.length, 0);
+    assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
     assert.equal(localStorage.getItem("userName"), null);
     assert.equal(localStorage.getItem("userPhone"), null);
     assert.equal(window.location.href, "index.html");
   }
+});
+
+test("index.html: typing into nameInput or phoneInput clears #login-error and .input-error (#180)", () => {
+  const app = loadHtmlApp("index.html");
+  const { document, context } = app;
+  const nameInput = document.getElementById("nameInput");
+  const phoneInput = document.getElementById("phoneInput");
+  const loginError = document.getElementById("login-error");
+
+  nameInput.value = "";
+  phoneInput.value = "9876543210";
+  context.enterWorld();
+  assert.equal(loginError.textContent, "Please enter your full name");
+  assert.equal(nameInput.classList.contains("input-error"), true);
+
+  nameInput.value = "A";
+  nameInput.dispatchEvent({ type: "input" });
+  assert.equal(loginError.textContent, "");
+  assert.equal(nameInput.classList.contains("input-error"), false);
+
+  phoneInput.value = "123";
+  context.enterWorld();
+  assert.equal(loginError.textContent, "Please enter a valid 10-digit mobile number");
+  assert.equal(phoneInput.classList.contains("input-error"), true);
+
+  phoneInput.dispatchEvent({ type: "input" });
+  assert.equal(loginError.textContent, "");
+  assert.equal(phoneInput.classList.contains("input-error"), false);
 });
 
 test("index.html: enterWorld stores user details and redirects to home.html on valid input", () => {
@@ -54,6 +98,7 @@ test("index.html: enterWorld stores user details and redirects to home.html on v
   context.enterWorld();
 
   assert.equal(alerts.length, 0);
+  assert.equal(document.getElementById("login-error").textContent, "");
   assert.equal(localStorage.getItem("userName"), "Demo Shopper");
   assert.equal(localStorage.getItem("userPhone"), "9876543210");
   assert.equal(window.location.href, "home.html");
@@ -1263,6 +1308,68 @@ test("storefront HTML pages contain a single <main> landmark (#182)", () => {
       `Expected ${file} to have exactly one <main> element, found ${matches.length}`
     );
   }
+});
+
+test("issue #13: index.html and home.html inputs have sr-only labels", () => {
+  const index = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(index, /<label class="sr-only" for="nameInput">/);
+  assert.match(index, /<label class="sr-only" for="phoneInput">/);
+  assert.match(home, /<label class="sr-only" for="searchInput">/);
+});
+
+test("issue #13: checkout.html inputs have ids and sr-only labels", () => {
+  const checkout = fs.readFileSync(path.join(process.cwd(), "checkout.html"), "utf8");
+  assert.match(checkout, /<label class="sr-only" for="name">/);
+  assert.match(checkout, /id="address"/);
+  assert.match(checkout, /<label class="sr-only" for="address">/);
+  assert.match(checkout, /id="phone"/);
+  assert.match(checkout, /<label class="sr-only" for="phone">/);
+});
+
+test("issue #13: .sr-only is defined and images keep alt text", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  const index = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+  const checkout = fs.readFileSync(path.join(process.cwd(), "checkout.html"), "utf8");
+  assert.match(css, /\.sr-only\s*\{/);
+  assert.match(index, /\.sr-only\s*\{/);
+  assert.match(checkout, /\.sr-only\s*\{/);
+  for (const file of ["index.html", "home.html", "checkout.html"]) {
+    const html = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    const images = html.match(/<img\b[^>]*>/gi) ?? [];
+    for (const image of images) {
+      assert.match(image, /\balt=/, `${file}: image without alt: ${image}`);
+    }
+  }
+});
+
+test("home.html: #cart-sidebar and #product-popup declare dialog ARIA semantics and toggle aria-hidden (#179)", () => {
+  const html = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(
+    html,
+    /<div id="cart-sidebar" role="dialog" aria-modal="true" aria-labelledby="cart-title" aria-hidden="true">/
+  );
+  assert.match(html, /<h2 id="cart-title">/);
+  assert.match(
+    html,
+    /<div id="product-popup" role="dialog" aria-modal="true" aria-labelledby="popup-title" aria-hidden="true">/
+  );
+  assert.match(html, /<span id="cart-count" aria-live="polite">/);
+
+  const app = loadHtmlApp("home.html");
+  const { document, context, productCards } = app;
+  const sidebar = document.getElementById("cart-sidebar");
+  const popup = document.getElementById("product-popup");
+
+  context.openCart();
+  assert.equal(sidebar.getAttribute("aria-hidden"), "false");
+  context.closeCart();
+  assert.equal(sidebar.getAttribute("aria-hidden"), "true");
+
+  context.showProduct(productCards[0]);
+  assert.equal(popup.getAttribute("aria-hidden"), "false");
+  context.closePopup();
+  assert.equal(popup.getAttribute("aria-hidden"), "true");
 });
 
 test("home.html: searchProducts caches trimmed data-title and avoids whitespace glitches on hidden cards (#177)", () => {

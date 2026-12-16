@@ -530,7 +530,7 @@ outline-offset:2px;
 🛒 Zentro
 </div>
 
-<div class="search-box">
+<div class="search-box"><label class="sr-only" for="searchInput">Search products</label>
 
 <input
 type="search"
@@ -546,7 +546,7 @@ oninput="searchProducts()">
 <span>❤️</span>
 
 <button type="button" class="cart-button" onclick="openCart()" aria-label="Open cart">
-🛍️ <span id="cart-count">0</span>
+🛍️ <span id="cart-count" aria-live="polite">0</span>
 </button>
 
 <button type="button" onclick="clearCart()">
@@ -1287,6 +1287,7 @@ popupTrigger = typeof document.activeElement?.focus === "function" ? document.ac
 }
 
 popup.style.display = "flex";
+popup.setAttribute("aria-hidden", "false");
 
 const closeButton = document.getElementById("close-popup");
 if(typeof closeButton?.focus === "function"){
@@ -1303,6 +1304,7 @@ document.body.classList.remove("modal-open");
 const popup = document.getElementById("product-popup");
 if(popup){
 popup.style.display = "none";
+popup.setAttribute("aria-hidden", "true");
 }
 
 const popupImage = document.getElementById("popup-image");
@@ -1450,9 +1452,9 @@ loadCart();
 });
 </script>
 <script src="script.js"></script>
-<div id="cart-sidebar">
+<div id="cart-sidebar" role="dialog" aria-modal="true" aria-labelledby="cart-title" aria-hidden="true">
 
-<h2>🛒 Your Cart</h2>
+<h2 id="cart-title">🛒 Your Cart</h2>
 
 <div id="shipping-progress">
 <p id="shipping-status">Add ₹5,000 more for Free Delivery 🚚</p>
@@ -1475,7 +1477,7 @@ Close
 </button>
 
 </div>
-<div id="product-popup">
+<div id="product-popup" role="dialog" aria-modal="true" aria-labelledby="popup-title" aria-hidden="true">
 
 <div id="popup-content">
 
