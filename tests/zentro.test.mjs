@@ -1397,3 +1397,13 @@ test("home.html: searchProducts caches trimmed data-title and avoids whitespace 
   assert.equal(iphoneTitle.textContent, "iPhone 16");
   assert.match(iphoneTitle.innerHTML, /<mark>iPhone<\/mark>/);
 });
+
+test("verifying all 4 html pages declare lang='en'", () => {
+  const pages = ["home.html", "success.html", "index.html", "checkout.html"];
+
+  for (const file of pages) {
+    const html = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    assert.match(html, /<html lang="en">/, `${file} does not declare lang='en'`);
+  }
+});
+  
