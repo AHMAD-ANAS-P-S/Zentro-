@@ -42,6 +42,9 @@ cartTrigger = typeof document.activeElement?.focus === "function" ? document.act
 }
 
 cartSidebar.classList.add("active");
+if(typeof cartSidebar.setAttribute === "function"){
+cartSidebar.setAttribute("aria-hidden", "false");
+}
 
 const closeButton = document.getElementById("close-cart");
 if(typeof closeButton?.focus === "function"){
@@ -62,6 +65,9 @@ return;
 }
 
 cartSidebar.classList.remove("active");
+if(typeof cartSidebar.setAttribute === "function"){
+cartSidebar.setAttribute("aria-hidden", "true");
+}
 
 const trigger = cartTrigger;
 cartTrigger = null;
