@@ -890,7 +890,31 @@ container.appendChild(emptyState);
 
 }
 
-function updateCardBadges(){if(typeof document.querySelectorAll!=="function")return;const cards=document.querySelectorAll(".product-card");if(!cards||typeof cards.forEach!=="function")return;cards.forEach(card=>{if(!card||typeof card.querySelector!=="function")return;const title=card.querySelector("h3");const name=title?(title.textContent||title.innerText||"").trim():"";const item=cart.find(entry=>entry&&entry.name===name);let badge=card.querySelector(".in-cart-badge");if(item&&item.quantity>0){if(!badge){if(typeof document.createElement!=="function"||typeof card.appendChild!=="function")return;badge=document.createElement("span");badge.className="in-cart-badge";card.appendChild(badge);}badge.textContent="In Cart: "+item.quantity;}else if(badge){if(typeof badge.remove==="function")badge.remove();else badge.textContent="";}});}function loadCart(){
+function updateCardBadges() {
+  if (typeof document.querySelectorAll !== "function") return;
+  const cards = document.querySelectorAll(".product-card");
+  if (!cards || typeof cards.forEach !== "function") return;
+  cards.forEach((card) => {
+    if (!card || typeof card.querySelector !== "function") return;
+    const title = card.querySelector("h3");
+    const name = title ? (title.textContent || title.innerText || "").trim() : "";
+    const item = cart.find((entry) => entry && entry.name === name);
+    let badge = card.querySelector(".in-cart-badge");
+    if (item && Number.isInteger(item.quantity) && item.quantity > 0) {
+      if (!badge) {
+        if (typeof document.createElement !== "function" || typeof card.appendChild !== "function") return;
+        badge = document.createElement("span");
+        badge.className = "in-cart-badge";
+        card.appendChild(badge);
+      }
+      badge.textContent = "In Cart: " + item.quantity;
+    } else if (badge) {
+      if (typeof badge.remove === "function") badge.remove();
+      else badge.textContent = "";
+    }
+  });
+}
+function loadCart(){
 
 const cartItems = document.getElementById("cart-items");
 cartItems.innerHTML = "";
