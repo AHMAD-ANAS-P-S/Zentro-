@@ -457,7 +457,7 @@ outline:2px solid #00c2ff;
 outline-offset:2px;
 }
 
-</style>
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}</style>
 </head>
 <body>
 <div class="particles" aria-hidden="true">
@@ -511,13 +511,13 @@ Login using your details
 id="nameInput"
 type="text"
 autocomplete="name"
-placeholder="Enter Full Name">
+placeholder="Enter Full Name"><label class="sr-only" for="nameInput">Full Name</label>
 
 </div>
 
 <div class="input-group">
 
-<span>+91</span>
+<label class="sr-only" for="phoneInput">Mobile Number</label><span>+91</span>
 
 <input
 id="phoneInput"
