@@ -1264,3 +1264,27 @@ test("storefront HTML pages contain a single <main> landmark (#182)", () => {
     );
   }
 });
+
+test("issue #57: updateCardBadges renders an In Cart badge", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /function updateCardBadges\(\)/);
+  assert.match(home, /querySelectorAll\("\.product-card"\)/);
+  assert.match(home, /badge\.className = "in-cart-badge"/);
+  assert.match(home, /"In Cart: " \+ item\.quantity/);
+});
+
+test("issue #57: loadCart refreshes card badges", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /updateShippingProgress\(totalPrice\);updateCardBadges\(\);/);
+});
+
+test("issue #57: clearCart refreshes card badges and badges can be removed", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /updateShippingProgress\(0\);updateCardBadges\(\);/);
+  assert.match(home, /badge\.remove\(\)/);
+});
+
+test("issue #57: in-cart badge is styled in style.css", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  assert.match(css, /\.in-cart-badge\s*\{/);
+});
