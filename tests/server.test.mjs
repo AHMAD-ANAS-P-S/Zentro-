@@ -4,6 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { createServer } from "../server/server.mjs";
 import { products } from "../server/products.mjs";
 
@@ -31,9 +32,10 @@ function rawRequest(requestPath, { method = "GET", port: targetPort = port, head
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
-        res.on("end", () =>
-          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") })
-        );
+        res.on("end", () => {
+          const rawBody = Buffer.concat(chunks);
+          resolve({ status: res.statusCode, headers: res.headers, body: rawBody.toString("utf8"), rawBody });
+        });
       }
     );
     req.on("error", reject);
@@ -695,4 +697,55 @@ test("GET /api/products supports ?minPrice, ?maxPrice, and ?sort query params (#
     const errBody = await bad.json();
     assert.equal(typeof errBody.error, "string");
   }
+});
+
+test("gzip compression applies to large JSON and static text responses when Accept-Encoding: gzip (#175)", async () => {
+  const plainJson = await rawRequest("/api/products");
+  assert.equal(plainJson.headers["content-encoding"], undefined);
+
+  const gzipJson = await rawRequest("/api/products", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipJson.status, 200);
+  assert.equal(gzipJson.headers["content-encoding"], "gzip");
+  assert.equal(gzipJson.headers.vary, "Accept-Encoding");
+  assert.ok(gzipJson.rawBody.length < plainJson.rawBody.length);
+  assert.equal(gunzipSync(gzipJson.rawBody).toString("utf8"), plainJson.body);
+
+  const plainHtml = await rawRequest("/home.html");
+  const gzipHtml = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip, deflate" },
+  });
+  assert.equal(gzipHtml.status, 200);
+  assert.equal(gzipHtml.headers["content-encoding"], "gzip");
+  assert.equal(gzipHtml.headers.vary, "Accept-Encoding");
+  assert.ok(gzipHtml.rawBody.length < plainHtml.rawBody.length);
+  assert.equal(gunzipSync(gzipHtml.rawBody).toString("utf8"), plainHtml.body);
+
+  // HEAD and 304 stay empty.
+  const headHtml = await rawRequest("/home.html", {
+    method: "HEAD",
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(headHtml.status, 200);
+  assert.equal(headHtml.rawBody.length, 0);
+
+  const notMod = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip", "if-none-match": plainHtml.headers.etag },
+  });
+  assert.equal(notMod.status, 304);
+  assert.equal(notMod.rawBody.length, 0);
+  assert.equal(notMod.headers["content-encoding"], undefined);
+
+  // Small responses (< 1024 bytes) and binary images are not compressed.
+  const smallHealth = await rawRequest("/api/health", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(smallHealth.headers["content-encoding"], undefined);
+
+  const binaryImg = await rawRequest("/background.jpg", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(binaryImg.status, 200);
+  assert.equal(binaryImg.headers["content-encoding"], undefined);
 });

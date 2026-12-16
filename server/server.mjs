@@ -17,10 +17,26 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { products as defaultProducts } from "./products.mjs";
 import { createOrdersStore } from "./orders-store.mjs";
 
 const MAX_ORDER_BODY_BYTES = 64 * 1024;
+const GZIP_MIN_BYTES = 1024;
+const COMPRESSIBLE_EXTS = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg"]);
+
+function acceptsGzip(req) {
+  const header = req.headers?.["accept-encoding"];
+  if (typeof header !== "string" || !header.trim()) return false;
+  return header.split(",").some((part) => {
+    const [encoding, ...params] = part.trim().toLowerCase().split(";");
+    if (encoding !== "gzip") return false;
+    const qParam = params.find((p) => p.trim().startsWith("q="));
+    if (!qParam) return true;
+    const q = Number(qParam.trim().slice(2));
+    return Number.isFinite(q) ? q > 0 : false;
+  });
+}
 
 const DEFAULT_PORT = 5501;
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,15 +69,30 @@ const PUBLIC_FILES = new Set([
 const PUBLIC_DIRS = ["assets", "screenshots"];
 
 function sendJson(res, status, body, extraHeaders = {}) {
-  const payload = JSON.stringify(body);
+  const rawBuffer = Buffer.from(JSON.stringify(body), "utf8");
+  if (res._acceptsGzip && rawBuffer.length >= GZIP_MIN_BYTES) {
+    const compressed = gzipSync(rawBuffer);
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Encoding": "gzip",
+      "Content-Length": compressed.length,
+      Vary: "Accept-Encoding",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
+    });
+    res.end(res._isHead ? undefined : compressed);
+    return;
+  }
+
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(payload),
+    "Content-Length": rawBuffer.length,
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     ...extraHeaders,
   });
-  res.end(payload);
+  res.end(res._isHead ? undefined : rawBuffer);
 }
 
 function sendText(res, status, text, extraHeaders = {}) {
@@ -618,7 +649,23 @@ async function handleStatic(req, res, rawPath, root) {
       return res.end();
     }
 
-    const type = CONTENT_TYPES[path.extname(realFile).toLowerCase()] || "application/octet-stream";
+    const ext = path.extname(realFile).toLowerCase();
+    const type = CONTENT_TYPES[ext] || "application/octet-stream";
+    if (res._acceptsGzip && stat.size >= GZIP_MIN_BYTES && COMPRESSIBLE_EXTS.has(ext)) {
+      const raw = await fs.promises.readFile(realFile);
+      const compressed = gzipSync(raw);
+      res.writeHead(200, {
+        "Content-Type": type,
+        "Content-Encoding": "gzip",
+        "Content-Length": compressed.length,
+        Vary: "Accept-Encoding",
+        ETag: etag,
+        "Cache-Control": cacheControl,
+        "X-Content-Type-Options": "nosniff",
+      });
+      return res.end(req.method === "HEAD" ? undefined : compressed);
+    }
+
     res.writeHead(200, {
       "Content-Type": type,
       "Content-Length": stat.size,
@@ -679,6 +726,8 @@ export function createServer(options = {}) {
       });
     }
     try {
+      res._acceptsGzip = acceptsGzip(req);
+      res._isHead = req.method === "HEAD";
       const searchParams = new URL(rawUrl, "http://localhost").searchParams;
       if (rawPath === "/api" || rawPath.startsWith("/api/")) {
         return await handleApi(req, res, rawPath, searchParams, products, ordersStore);
