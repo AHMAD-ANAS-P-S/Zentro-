@@ -506,3 +506,16 @@ padding:0 2px;
         scroll-margin-top: 15rem;
     }
 }
+
+
+/* Live "In Cart: N" badge on product cards (issue #57) */
+.in-cart-badge {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+}
