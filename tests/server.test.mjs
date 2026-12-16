@@ -660,6 +660,45 @@ test("static assets return ETag and Cache-Control and honor If-None-Match with 3
   assert.equal(api.headers["cache-control"], "no-store");
 });
 
+test("GET /api/products supports ?minPrice, ?maxPrice, and ?sort query params (#103)", async () => {
+  const ranged = await (await fetch(`${base}/api/products?minPrice=3000&maxPrice=10000`)).json();
+  assert.ok(ranged.count > 0);
+  assert.ok(ranged.products.every((p) => p.price >= 3000 && p.price <= 10000));
+
+  const priceAsc = await (await fetch(`${base}/api/products?minPrice=2000&maxPrice=7000&sort=price_asc`)).json();
+  for (let i = 1; i < priceAsc.products.length; i += 1) {
+    assert.ok(priceAsc.products[i - 1].price <= priceAsc.products[i].price);
+  }
+
+  const priceDesc = await (await fetch(`${base}/api/products?category=electronics&sort=price_desc`)).json();
+  assert.equal(priceDesc.products[0].id, "macbook-air");
+  for (let i = 1; i < priceDesc.products.length; i += 1) {
+    assert.ok(priceDesc.products[i - 1].price >= priceDesc.products[i].price);
+  }
+
+  const nameAsc = await (await fetch(`${base}/api/products?q=watch&sort=name_asc`)).json();
+  assert.deepEqual(
+    nameAsc.products.map((p) => p.name),
+    ["Apple Watch", "Luxury Watch", "Smart Watch"]
+  );
+
+  const nameDesc = await (await fetch(`${base}/api/products?q=watch&sort=name_desc`)).json();
+  assert.deepEqual(
+    nameDesc.products.map((p) => p.name),
+    ["Smart Watch", "Luxury Watch", "Apple Watch"]
+  );
+
+  // Original frozen catalog order remains untouched.
+  assert.equal(products[0].id, "iphone-16");
+
+  for (const query of ["minPrice=-1", "maxPrice=abc", "minPrice=5000&maxPrice=1000", "sort=invalid"]) {
+    const bad = await fetch(`${base}/api/products?${query}`);
+    assert.equal(bad.status, 400, query);
+    const errBody = await bad.json();
+    assert.equal(typeof errBody.error, "string");
+  }
+});
+
 test("gzip compression applies to large JSON and static text responses when Accept-Encoding: gzip (#175)", async () => {
   const plainJson = await rawRequest("/api/products");
   assert.equal(plainJson.headers["content-encoding"], undefined);
