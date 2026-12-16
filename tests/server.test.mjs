@@ -555,8 +555,17 @@ test("browser navigation 404s get the branded 404.html page (#134)", async () =>
   assert.match(res.headers["content-type"], /^text\/html/);
   assert.match(res.body, /404/);
   assert.match(res.body, /Back to Storefront/);
-  assert.match(res.body, /href="home\.html"/);
-  assert.match(res.body, /href="index\.html"/);
+  assert.match(res.body, /href="\/home\.html"/);
+  assert.match(res.body, /href="\/index\.html"/);
+
+  // Nested unknown URLs serve the same 404 page with root-relative recovery links (#176).
+  const nested = await rawRequest("/shop/missing", {
+    headers: { accept: "text/html,application/xhtml+xml" },
+  });
+  assert.equal(nested.status, 404);
+  assert.match(nested.headers["content-type"], /^text\/html/);
+  assert.match(nested.body, /href="\/home\.html"/);
+  assert.match(nested.body, /href="\/index\.html"/);
 
   // Missing asset inside a public directory gets the same treatment.
   const missing = await rawRequest("/assets/does-not-exist.png", {

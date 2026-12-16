@@ -105,3 +105,19 @@ test("validate: with ruby, YAML the basic checks miss still fails the full parse
   assert.match(output, /Invalid YAML in \.github\/workflows\/ci\.yml/);
   assert.doesNotMatch(output, /ruby not found/);
 });
+
+test("validate: resolves root-relative local links against repository root (#176)", () => {
+  const validHtml = "<!DOCTYPE html><html><head></head><body><a href=\"/home.html\">Store</a></body></html>\n";
+  const brokenHtml = "<!DOCTYPE html><html><head></head><body><a href=\"/does-not-exist.html\">Broken</a></body></html>\n";
+  const ok = runValidate({
+    "404.html": validHtml,
+    "home.html": "<!DOCTYPE html><html><head></head><body></body></html>\n",
+  });
+  assert.equal(ok.status, 0, ok.output);
+
+  const fail = runValidate({
+    "404.html": brokenHtml,
+  });
+  assert.equal(fail.status, 1, fail.output);
+  assert.match(fail.output, /Missing local asset\/link target "\/does-not-exist\.html"/);
+});
