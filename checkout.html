@@ -216,7 +216,7 @@ outline:2px solid #00c2ff;
 outline-offset:2px;
 }
 
-</style>
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}</style>
 
 </head>
 
@@ -236,19 +236,19 @@ Back To Home
 type="text"
 id="name"
 autocomplete="name"
-placeholder="Full Name">
+placeholder="Full Name"><label class="sr-only" for="name">Full Name</label>
 
 <input
 type="text"
 autocomplete="street-address"
-placeholder="Address">
+placeholder="Address" id="address"><label class="sr-only" for="address">Address</label>
 
 <input
 type="tel"
 inputmode="numeric"
 maxlength="10"
 autocomplete="tel-national"
-placeholder="Phone Number">
+placeholder="Phone Number" id="phone"><label class="sr-only" for="phone">Phone Number</label>
 
 <button type="button" onclick="placeOrder()">
 Place Order

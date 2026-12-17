@@ -4,6 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { createServer } from "../server/server.mjs";
 import { products } from "../server/products.mjs";
 
@@ -31,9 +32,10 @@ function rawRequest(requestPath, { method = "GET", port: targetPort = port, head
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
-        res.on("end", () =>
-          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") })
-        );
+        res.on("end", () => {
+          const rawBody = Buffer.concat(chunks);
+          resolve({ status: res.statusCode, headers: res.headers, body: rawBody.toString("utf8"), rawBody });
+        });
       }
     );
     req.on("error", reject);
@@ -553,8 +555,17 @@ test("browser navigation 404s get the branded 404.html page (#134)", async () =>
   assert.match(res.headers["content-type"], /^text\/html/);
   assert.match(res.body, /404/);
   assert.match(res.body, /Back to Storefront/);
-  assert.match(res.body, /href="home\.html"/);
-  assert.match(res.body, /href="index\.html"/);
+  assert.match(res.body, /href="\/home\.html"/);
+  assert.match(res.body, /href="\/index\.html"/);
+
+  // Nested unknown URLs serve the same 404 page with root-relative recovery links (#176).
+  const nested = await rawRequest("/shop/missing", {
+    headers: { accept: "text/html,application/xhtml+xml" },
+  });
+  assert.equal(nested.status, 404);
+  assert.match(nested.headers["content-type"], /^text\/html/);
+  assert.match(nested.body, /href="\/home\.html"/);
+  assert.match(nested.body, /href="\/index\.html"/);
 
   // Missing asset inside a public directory gets the same treatment.
   const missing = await rawRequest("/assets/does-not-exist.png", {
@@ -695,4 +706,233 @@ test("GET /api/products supports ?minPrice, ?maxPrice, and ?sort query params (#
     const errBody = await bad.json();
     assert.equal(typeof errBody.error, "string");
   }
+});
+
+test("gzip compression applies to large JSON and static text responses when Accept-Encoding: gzip (#175)", async () => {
+  const plainJson = await rawRequest("/api/products");
+  assert.equal(plainJson.headers["content-encoding"], undefined);
+
+  const gzipJson = await rawRequest("/api/products", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipJson.status, 200);
+  assert.equal(gzipJson.headers["content-encoding"], "gzip");
+  assert.equal(gzipJson.headers.vary, "Accept-Encoding");
+  assert.ok(gzipJson.rawBody.length < plainJson.rawBody.length);
+  assert.equal(gunzipSync(gzipJson.rawBody).toString("utf8"), plainJson.body);
+
+  const plainHtml = await rawRequest("/home.html");
+  const gzipHtml = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip, deflate" },
+  });
+  assert.equal(gzipHtml.status, 200);
+  assert.equal(gzipHtml.headers["content-encoding"], "gzip");
+  assert.equal(gzipHtml.headers.vary, "Accept-Encoding");
+  assert.ok(gzipHtml.rawBody.length < plainHtml.rawBody.length);
+  assert.equal(gunzipSync(gzipHtml.rawBody).toString("utf8"), plainHtml.body);
+
+  // HEAD and 304 stay empty.
+  const headHtml = await rawRequest("/home.html", {
+    method: "HEAD",
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(headHtml.status, 200);
+  assert.equal(headHtml.rawBody.length, 0);
+
+  const notMod = await rawRequest("/home.html", {
+    headers: { "accept-encoding": "gzip", "if-none-match": plainHtml.headers.etag },
+  });
+  assert.equal(notMod.status, 304);
+  assert.equal(notMod.rawBody.length, 0);
+  assert.equal(notMod.headers["content-encoding"], undefined);
+
+  // Small responses (< 1024 bytes) and binary images are not compressed.
+  const smallHealth = await rawRequest("/api/health", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(smallHealth.headers["content-encoding"], undefined);
+
+  const binaryImg = await rawRequest("/background.jpg", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(binaryImg.status, 200);
+  assert.equal(binaryImg.headers["content-encoding"], undefined);
+});
+
+test("GET /api/products/featured returns highest-priced featured products with optional ?limit= (#173)", async () => {
+  const res = await fetch(`${base}/api/products/featured`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.count, 4);
+  assert.equal(body.products.length, 4);
+  assert.equal(body.products[0].id, "macbook-air");
+  assert.equal(body.products[0].price, 99999);
+  for (let i = 1; i < body.products.length; i += 1) {
+    assert.ok(body.products[i - 1].price >= body.products[i].price);
+  }
+
+  const limited = await (await fetch(`${base}/api/products/featured?limit=2`)).json();
+  assert.equal(limited.count, 2);
+  assert.deepEqual(
+    limited.products.map((p) => p.id),
+    ["macbook-air", "iphone-16"]
+  );
+
+  for (const invalid of ["0", "-1", "abc"]) {
+    const bad = await fetch(`${base}/api/products/featured?limit=${invalid}`);
+    assert.equal(bad.status, 400);
+    assert.deepEqual(await bad.json(), { error: "limit must be a positive integer" });
+  }
+
+  const headRes = await rawRequest("/api/products/featured", { method: "HEAD" });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.body, "");
+
+  const byId = await fetch(`${base}/api/products/macbook-air`);
+  assert.equal(byId.status, 200);
+  assert.equal((await byId.json()).id, "macbook-air");
+});
+
+test("CORS headers and OPTIONS preflight are opt-in via createServer({ corsOrigin }) (#174)", async (t) => {
+  // Default server omits CORS headers and returns 405 on OPTIONS.
+  const defaultGet = await rawRequest("/api/health");
+  assert.equal(defaultGet.headers["access-control-allow-origin"], undefined);
+  const defaultOptions = await rawRequest("/api/products", { method: "OPTIONS" });
+  assert.equal(defaultOptions.status, 405);
+
+  const corsServer = createServer({ corsOrigin: "http://localhost:5500" });
+  await new Promise((resolve) => corsServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => corsServer.close(resolve)));
+  const corsPort = corsServer.address().port;
+
+  const getRes = await rawRequest("/api/health", { port: corsPort });
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(getRes.headers["access-control-allow-methods"], "GET, HEAD, OPTIONS");
+  assert.equal(getRes.headers.vary, "Origin");
+
+  // Large gzipped JSON response preserves both Vary: Origin and Accept-Encoding.
+  const gzipCors = await rawRequest("/api/products", {
+    port: corsPort,
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipCors.status, 200);
+  assert.equal(gzipCors.headers["content-encoding"], "gzip");
+  assert.equal(gzipCors.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(gzipCors.headers.vary, "Origin, Accept-Encoding");
+  assert.equal(JSON.parse(gunzipSync(gzipCors.rawBody).toString("utf8")).products.length, products.length);
+
+  // Wildcard corsOrigin omits Vary: Origin, so gzipped JSON only sets Vary: Accept-Encoding.
+  const wildcardServer = createServer({ corsOrigin: "*" });
+  await new Promise((resolve) => wildcardServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => wildcardServer.close(resolve)));
+  const wildcardPort = wildcardServer.address().port;
+  const gzipWildcard = await rawRequest("/api/products", {
+    port: wildcardPort,
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipWildcard.status, 200);
+  assert.equal(gzipWildcard.headers["content-encoding"], "gzip");
+  assert.equal(gzipWildcard.headers["access-control-allow-origin"], "*");
+  assert.equal(gzipWildcard.headers.vary, "Accept-Encoding");
+
+  const preflight = await rawRequest("/api/products", { method: "OPTIONS", port: corsPort });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.body, "");
+  assert.equal(preflight.headers["access-control-allow-origin"], "http://localhost:5500");
+  assert.equal(preflight.headers["access-control-allow-methods"], "GET, HEAD, OPTIONS");
+  assert.equal(preflight.headers["access-control-allow-headers"], "Content-Type");
+  assert.equal(preflight.headers.vary, "Origin");
+});
+
+test("GET /api/products supports comma-separated ?category= and bulk ?ids= lookup (#172)", async () => {
+  const multiCat = await (await fetch(`${base}/api/products?category=watches,footwear`)).json();
+  assert.equal(multiCat.count, 6);
+  assert.ok(multiCat.products.every((p) => p.category === "watches" || p.category === "footwear"));
+
+  const withSpaces = await (await fetch(`${base}/api/products?category= Watches , , FOOTWEAR `)).json();
+  assert.equal(withSpaces.count, 6);
+
+  const sortedRange = await (
+    await fetch(`${base}/api/products?category=watches,footwear&minPrice=2000&sort=price_asc`)
+  ).json();
+  assert.ok(sortedRange.count > 0);
+  assert.ok(sortedRange.products.every((p) => (p.category === "watches" || p.category === "footwear") && p.price >= 2000));
+  for (let i = 1; i < sortedRange.products.length; i += 1) {
+    assert.ok(sortedRange.products[i - 1].price <= sortedRange.products[i].price);
+  }
+
+  const byIds = await (await fetch(`${base}/api/products?ids=iphone-16,smart-watch`)).json();
+  assert.equal(byIds.count, 2);
+  assert.deepEqual(
+    byIds.products.map((p) => p.id),
+    ["iphone-16", "smart-watch"]
+  );
+
+  const partialIds = await (await fetch(`${base}/api/products?ids=iphone-16, ,does-not-exist`)).json();
+  assert.equal(partialIds.count, 1);
+  assert.equal(partialIds.products[0].id, "iphone-16");
+
+  const missingIds = await (await fetch(`${base}/api/products?ids=does-not-exist`)).json();
+  assert.equal(missingIds.count, 0);
+  assert.deepEqual(missingIds.products, []);
+
+  const pagedIds = await (
+    await fetch(`${base}/api/products?ids=iphone-16,smart-watch,headphones&page=2&limit=2`)
+  ).json();
+  assert.equal(pagedIds.total, 3);
+  assert.equal(pagedIds.count, 1);
+  assert.equal(pagedIds.products[0].id, "headphones");
+});
+
+test("static assets emit Last-Modified and honor If-Modified-Since with If-None-Match precedence", async () => {
+  const initial = await rawRequest("/style.css");
+  assert.equal(initial.status, 200);
+  const lastModified = initial.headers["last-modified"];
+  assert.ok(lastModified, "expected Last-Modified header on static response");
+  assert.ok(Number.isFinite(Date.parse(lastModified)), "expected valid HTTP date");
+  assert.ok(initial.rawBody.length > 0);
+
+  const notModified = await rawRequest("/style.css", {
+    headers: { "if-modified-since": lastModified },
+  });
+  assert.equal(notModified.status, 304);
+  assert.equal(notModified.headers["last-modified"], lastModified);
+  assert.equal(notModified.headers["etag"], initial.headers["etag"]);
+  assert.equal(notModified.rawBody.length, 0);
+
+  const headNotModified = await rawRequest("/style.css", {
+    method: "HEAD",
+    headers: { "if-modified-since": lastModified },
+  });
+  assert.equal(headNotModified.status, 304);
+  assert.equal(headNotModified.rawBody.length, 0);
+
+  const newerDate = new Date(Date.parse(lastModified) + 60_000).toUTCString();
+  const newerRes = await rawRequest("/style.css", {
+    headers: { "if-modified-since": newerDate },
+  });
+  assert.equal(newerRes.status, 304);
+
+  const olderDate = new Date(Date.parse(lastModified) - 60_000).toUTCString();
+  const olderRes = await rawRequest("/style.css", {
+    headers: { "if-modified-since": olderDate },
+  });
+  assert.equal(olderRes.status, 200);
+  assert.ok(olderRes.rawBody.length > 0);
+
+  const invalidRes = await rawRequest("/style.css", {
+    headers: { "if-modified-since": "not-a-valid-http-date" },
+  });
+  assert.equal(invalidRes.status, 200);
+
+  // Per RFC 9110, If-None-Match takes precedence over If-Modified-Since when present.
+  const etagMismatch = await rawRequest("/style.css", {
+    headers: {
+      "if-none-match": '"stale-etag"',
+      "if-modified-since": lastModified,
+    },
+  });
+  assert.equal(etagMismatch.status, 200);
+  assert.ok(etagMismatch.rawBody.length > 0);
 });

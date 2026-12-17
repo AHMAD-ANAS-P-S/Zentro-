@@ -17,10 +17,61 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { products as defaultProducts } from "./products.mjs";
 import { createOrdersStore } from "./orders-store.mjs";
 
 const MAX_ORDER_BODY_BYTES = 64 * 1024;
+const GZIP_MIN_BYTES = 1024;
+const COMPRESSIBLE_EXTS = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg"]);
+const DEFAULT_ORDER_RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_ORDER_RATE_LIMIT_MAX = 30;
+
+function createOrderRateLimiter(config = {}) {
+  if (config === false) return null;
+  const max =
+    Number.isInteger(config.max) && config.max > 0 ? config.max : DEFAULT_ORDER_RATE_LIMIT_MAX;
+  const windowMs =
+    Number.isFinite(config.windowMs) && config.windowMs > 0
+      ? config.windowMs
+      : DEFAULT_ORDER_RATE_LIMIT_WINDOW_MS;
+  const nowFn = typeof config.now === "function" ? config.now : Date.now;
+  const hits = new Map();
+
+  return function check(req) {
+    const now = nowFn();
+    const key = req.socket?.remoteAddress || "unknown";
+    let entry = hits.get(key);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+      if (hits.size > 1000) {
+        for (const [k, v] of hits) {
+          if (now >= v.resetAt) hits.delete(k);
+        }
+      }
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    return { allowed: true };
+  };
+}
+
+function acceptsGzip(req) {
+  const header = req.headers?.["accept-encoding"];
+  if (typeof header !== "string" || !header.trim()) return false;
+  return header.split(",").some((part) => {
+    const [encoding, ...params] = part.trim().toLowerCase().split(";");
+    if (encoding !== "gzip") return false;
+    const qParam = params.find((p) => p.trim().startsWith("q="));
+    if (!qParam) return true;
+    const q = Number(qParam.trim().slice(2));
+    return Number.isFinite(q) ? q > 0 : false;
+  });
+}
 
 const DEFAULT_PORT = 5501;
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,16 +103,43 @@ const PUBLIC_FILES = new Set([
 ]);
 const PUBLIC_DIRS = ["assets", "screenshots"];
 
+function mergeVaryHeader(existing, token) {
+  const raw = Array.isArray(existing) ? existing.join(", ") : existing ? String(existing) : "";
+  const parts = raw
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (!parts.some((v) => v.toLowerCase() === token.toLowerCase())) {
+    parts.push(token);
+  }
+  return parts.join(", ");
+}
+
 function sendJson(res, status, body, extraHeaders = {}) {
-  const payload = JSON.stringify(body);
+  const rawBuffer = Buffer.from(JSON.stringify(body), "utf8");
+  if (res._acceptsGzip && rawBuffer.length >= GZIP_MIN_BYTES) {
+    const compressed = gzipSync(rawBuffer);
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Encoding": "gzip",
+      "Content-Length": compressed.length,
+      Vary: mergeVaryHeader(res.getHeader("Vary"), "Accept-Encoding"),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
+    });
+    res.end(res._isHead ? undefined : compressed);
+    return;
+  }
+
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(payload),
+    "Content-Length": rawBuffer.length,
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     ...extraHeaders,
   });
-  res.end(payload);
+  res.end(res._isHead ? undefined : rawBuffer);
 }
 
 function sendText(res, status, text, extraHeaders = {}) {
@@ -213,9 +291,20 @@ function validateOrderPayload(body) {
   };
 }
 
-async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
+async function handleOrdersApi(req, res, segments, searchParams, ordersStore, orderRateLimiter) {
   // POST /api/orders
   if (segments.length === 1 && req.method === "POST") {
+    if (orderRateLimiter) {
+      const limitResult = orderRateLimiter(req);
+      if (!limitResult.allowed) {
+        return sendJson(
+          res,
+          429,
+          { error: "Too many order requests. Please try again later." },
+          { "Retry-After": String(limitResult.retryAfterSec) }
+        );
+      }
+    }
     let body;
     try {
       body = await readJsonBody(req);
@@ -320,12 +409,12 @@ async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
 
 // --- API -------------------------------------------------------------------
 
-async function handleApi(req, res, rawPath, searchParams, products, ordersStore) {
+async function handleApi(req, res, rawPath, searchParams, products, ordersStore, orderRateLimiter) {
   // "/api/products/" and "/api/products" are the same route.
   const segments = rawPath.split("/").filter(Boolean).slice(1); // drop "api"
 
   if (segments[0] === "orders") {
-    return handleOrdersApi(req, res, segments, searchParams, ordersStore);
+    return handleOrdersApi(req, res, segments, searchParams, ordersStore, orderRateLimiter);
   }
 
   // HEAD mirrors GET per RFC 9110 (same headers, no body) so uptime monitors
@@ -389,7 +478,17 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
 
   if (segments[0] === "products" && segments.length === 1) {
     const q = (searchParams.get("q") || "").trim().toLowerCase();
-    const category = (searchParams.get("category") || "").trim().toLowerCase();
+    const categoryTokens = (searchParams.get("category") || "")
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean);
+    const categoriesSet = categoryTokens.length > 0 ? new Set(categoryTokens) : null;
+
+    const idTokens = (searchParams.get("ids") || "")
+      .split(",")
+      .map((token) => token.trim())
+      .filter(Boolean);
+    const idsSet = idTokens.length > 0 ? new Set(idTokens) : null;
 
     const rawMinPrice = searchParams.get("minPrice");
     const rawMaxPrice = searchParams.get("maxPrice");
@@ -419,6 +518,7 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
       if (p === null || typeof p !== "object") return false;
       const name = typeof p.name === "string" ? p.name.toLowerCase() : "";
       const cat = typeof p.category === "string" ? p.category.trim().toLowerCase() : "";
+      const id = typeof p.id === "string" ? p.id : "";
       const matchesPrice =
         minPrice === null && maxPrice === null
           ? true
@@ -426,7 +526,12 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
             Number.isFinite(p.price) &&
             (minPrice === null || p.price >= minPrice) &&
             (maxPrice === null || p.price <= maxPrice);
-      return (!q || name.includes(q)) && (!category || cat === category) && matchesPrice;
+      return (
+        (!q || name.includes(q)) &&
+        (!categoriesSet || categoriesSet.has(cat)) &&
+        (!idsSet || idsSet.has(id)) &&
+        matchesPrice
+      );
     });
 
     if (sortParam) {
@@ -466,6 +571,25 @@ async function handleApi(req, res, rawPath, searchParams, products, ordersStore)
       limit,
       totalPages,
       products: pageProducts,
+    });
+  }
+
+  if (segments[0] === "products" && segments.length === 2 && segments[1] === "featured") {
+    const limitParam = searchParams.get("limit");
+    const limit = limitParam === null ? 4 : parsePositiveInt(limitParam);
+    if (limit === null) {
+      return sendJson(res, 400, { error: "limit must be a positive integer" });
+    }
+
+    const featured = products
+      .filter((p) => p && typeof p === "object" && typeof p.price === "number" && Number.isFinite(p.price))
+      .slice()
+      .sort((a, b) => b.price - a.price)
+      .slice(0, limit);
+
+    return sendJson(res, 200, {
+      count: featured.length,
+      products: featured,
     });
   }
 
@@ -607,22 +731,53 @@ async function handleStatic(req, res, rawPath, root) {
     if (!stat.isFile()) return sendText(res, 404, "Not Found");
 
     const etag = `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+    const mtimeSecondsMs = Math.floor(stat.mtimeMs / 1000) * 1000;
+    const lastModified = new Date(mtimeSecondsMs).toUTCString();
     const cacheControl = "public, max-age=300";
 
-    if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+    const hasIfNoneMatch = typeof req.headers["if-none-match"] === "string";
+    const isNotModified = hasIfNoneMatch
+      ? matchesIfNoneMatch(req.headers["if-none-match"], etag)
+      : (() => {
+          const ims = req.headers["if-modified-since"];
+          if (typeof ims !== "string" || !ims.trim()) return false;
+          const sinceMs = Date.parse(ims);
+          return Number.isFinite(sinceMs) && mtimeSecondsMs <= sinceMs;
+        })();
+
+    if (isNotModified) {
       res.writeHead(304, {
         ETag: etag,
+        "Last-Modified": lastModified,
         "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
       });
       return res.end();
     }
 
-    const type = CONTENT_TYPES[path.extname(realFile).toLowerCase()] || "application/octet-stream";
+    const ext = path.extname(realFile).toLowerCase();
+    const type = CONTENT_TYPES[ext] || "application/octet-stream";
+    if (res._acceptsGzip && stat.size >= GZIP_MIN_BYTES && COMPRESSIBLE_EXTS.has(ext)) {
+      const raw = await fs.promises.readFile(realFile);
+      const compressed = gzipSync(raw);
+      res.writeHead(200, {
+        "Content-Type": type,
+        "Content-Encoding": "gzip",
+        "Content-Length": compressed.length,
+        Vary: mergeVaryHeader(res.getHeader("Vary"), "Accept-Encoding"),
+        ETag: etag,
+        "Last-Modified": lastModified,
+        "Cache-Control": cacheControl,
+        "X-Content-Type-Options": "nosniff",
+      });
+      return res.end(req.method === "HEAD" ? undefined : compressed);
+    }
+
     res.writeHead(200, {
       "Content-Type": type,
       "Content-Length": stat.size,
       ETag: etag,
+      "Last-Modified": lastModified,
       "Cache-Control": cacheControl,
       "X-Content-Type-Options": "nosniff",
     });
@@ -653,13 +808,30 @@ function parseNonNegativeNumber(raw) {
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
+function buildCorsHeaders(corsOrigin) {
+  if (!corsOrigin) return null;
+  const headers = {
+    "Access-Control-Allow-Origin": corsOrigin,
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  };
+  if (corsOrigin !== "*") {
+    headers.Vary = "Origin";
+  }
+  return headers;
+}
+
 export function createServer(options = {}) {
   const root = path.resolve(options.root || DEFAULT_ROOT);
   const products = options.products || defaultProducts;
   const logger = typeof options.logger === "function" ? options.logger : null;
+  const corsOrigin =
+    typeof options.corsOrigin === "string" && options.corsOrigin.trim() !== ""
+      ? options.corsOrigin.trim()
+      : null;
   const ordersStore =
     options.ordersStore ||
     createOrdersStore(options.ordersFilePath ? { filePath: options.ordersFilePath } : {});
+  const orderRateLimiter = createOrderRateLimiter(options.orderRateLimit);
 
   return http.createServer(async (req, res) => {
     // Use the raw path, not url.pathname: the URL parser silently resolves
@@ -679,9 +851,24 @@ export function createServer(options = {}) {
       });
     }
     try {
+      res._acceptsGzip = acceptsGzip(req);
+      res._isHead = req.method === "HEAD";
       const searchParams = new URL(rawUrl, "http://localhost").searchParams;
       if (rawPath === "/api" || rawPath.startsWith("/api/")) {
-        return await handleApi(req, res, rawPath, searchParams, products, ordersStore);
+        const corsHeaders = buildCorsHeaders(corsOrigin);
+        if (corsHeaders) {
+          for (const [key, value] of Object.entries(corsHeaders)) {
+            res.setHeader(key, value);
+          }
+          if (req.method === "OPTIONS") {
+            res.writeHead(204, {
+              ...corsHeaders,
+              "Access-Control-Allow-Headers": "Content-Type",
+            });
+            return res.end();
+          }
+        }
+        return await handleApi(req, res, rawPath, searchParams, products, ordersStore, orderRateLimiter);
       }
       return await handleStatic(req, res, rawPath, root);
     } catch {
@@ -702,7 +889,17 @@ function parsePort(value) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = parsePort(process.env.PORT ?? DEFAULT_PORT);
+  const maxEnv = parsePositiveInt(process.env.ORDER_RATE_LIMIT_MAX || "");
+  const windowEnv = parsePositiveInt(process.env.ORDER_RATE_LIMIT_WINDOW_MS || "");
   const server = createServer({
+    corsOrigin: process.env.CORS_ORIGIN || null,
+    orderRateLimit:
+      maxEnv || windowEnv
+        ? {
+            ...(maxEnv ? { max: maxEnv } : {}),
+            ...(windowEnv ? { windowMs: windowEnv } : {}),
+          }
+        : undefined,
     logger: ({ method, path: reqPath, status, durationMs }) =>
       console.log(`${method} ${reqPath} ${status} (${durationMs}ms)`),
   });

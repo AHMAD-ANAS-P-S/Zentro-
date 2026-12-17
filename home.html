@@ -530,7 +530,7 @@ outline-offset:2px;
 🛒 Zentro
 </div>
 
-<div class="search-box">
+<div class="search-box"><label class="sr-only" for="searchInput">Search products</label>
 
 <input
 type="search"
@@ -546,7 +546,7 @@ oninput="searchProducts()">
 <span>❤️</span>
 
 <button type="button" class="cart-button" onclick="openCart()" aria-label="Open cart">
-🛍️ <span id="cart-count">0</span>
+🛍️ <span id="cart-count" aria-live="polite">0</span>
 </button>
 
 <button type="button" onclick="clearCart()">
@@ -794,6 +794,16 @@ Premium Shopping Experience For Everyone
 </div>
 </div>
 <p id="no-results" role="status"></p>
+<div id="suggested-searches" class="suggested-searches" hidden>
+<span class="suggested-searches-label">Try searching for:</span>
+<div class="suggested-chips">
+<button type="button" class="suggested-chip" onclick="applySuggestedSearch('Watch')">Watch</button>
+<button type="button" class="suggested-chip" onclick="applySuggestedSearch('Shoes')">Shoes</button>
+<button type="button" class="suggested-chip" onclick="applySuggestedSearch('Laptop')">Laptop</button>
+<button type="button" class="suggested-chip" onclick="applySuggestedSearch('Headphones')">Headphones</button>
+<button type="button" class="suggested-chip" onclick="applySuggestedSearch('iPhone 16')">iPhone 16</button>
+</div>
+</div>
 </div>
 
 </main>
@@ -1020,7 +1030,8 @@ document.getElementById(
 "Total: ₹" +
 totalPrice.toLocaleString("en-IN");
 
-updateShippingProgress(totalPrice);updateCardBadges();
+updateShippingProgress(totalPrice);
+updateCardBadges();
 
 }
 
@@ -1140,7 +1151,8 @@ safeSetStorage(
     document.getElementById("cart-total")
     .innerText = "Total: ₹0";
 
-    updateShippingProgress(0);updateCardBadges();
+    updateShippingProgress(0);
+    updateCardBadges();
 
     showToast(
 "Cart Reset 🛍️"
@@ -1203,16 +1215,20 @@ function searchProducts(){
 
     products.forEach(function(product){
         const titleEl = product.querySelector("h3");
-        const fullTitle = titleEl.innerText;
+        let fullTitle = titleEl.getAttribute("data-title");
+        if (!fullTitle) {
+            fullTitle = titleEl.innerText.trim();
+            titleEl.setAttribute("data-title", fullTitle);
+        }
         const visible = fullTitle.toLowerCase().includes(input);
         product.style.display = visible ? "block" : "none";
         if(visible) matches++;
 
         // Rebuild the title button with a <mark> around the matched part.
         // Safe DOM nodes only: product names may contain user-controlled text
-        // and must never be parsed as HTML. innerText always yields the full
-        // concatenated title (mark included), so rebuilding is idempotent and
-        // an empty query restores the plain text title.
+        // and must never be parsed as HTML. The original title is cached on
+        // data-title so hidden cards never introduce stray whitespace or force
+        // repeated innerText layout reflows.
         const target = titleEl.querySelector("button") || titleEl;
         setTitleTextWithHighlight(target, fullTitle, input);
     });
@@ -1220,6 +1236,19 @@ function searchProducts(){
     document.getElementById("no-results").textContent = matches === 0
         ? `No products found matching "${query}".`
         : "";
+    const suggestedSearches = document.getElementById("suggested-searches");
+    if(suggestedSearches){
+        suggestedSearches.hidden = matches !== 0;
+    }
+}
+function applySuggestedSearch(term){
+    const input = document.getElementById("searchInput");
+    if(!input) return;
+    input.value = term;
+    searchProducts();
+    if(typeof input.focus === "function"){
+        input.focus();
+    }
 }
 let selectedProductName = "";
 let selectedProductPrice = 0;
@@ -1307,6 +1336,7 @@ popupTrigger = typeof document.activeElement?.focus === "function" ? document.ac
 }
 
 popup.style.display = "flex";
+popup.setAttribute("aria-hidden", "false");
 
 const closeButton = document.getElementById("close-popup");
 if(typeof closeButton?.focus === "function"){
@@ -1323,6 +1353,7 @@ document.body.classList.remove("modal-open");
 const popup = document.getElementById("product-popup");
 if(popup){
 popup.style.display = "none";
+popup.setAttribute("aria-hidden", "true");
 }
 
 const popupImage = document.getElementById("popup-image");
@@ -1470,9 +1501,9 @@ loadCart();
 });
 </script>
 <script src="script.js"></script>
-<div id="cart-sidebar">
+<div id="cart-sidebar" role="dialog" aria-modal="true" aria-labelledby="cart-title" aria-hidden="true">
 
-<h2>🛒 Your Cart</h2>
+<h2 id="cart-title">🛒 Your Cart</h2>
 
 <div id="shipping-progress">
 <p id="shipping-status">Add ₹5,000 more for Free Delivery 🚚</p>
@@ -1495,7 +1526,7 @@ Close
 </button>
 
 </div>
-<div id="product-popup">
+<div id="product-popup" role="dialog" aria-modal="true" aria-labelledby="popup-title" aria-hidden="true">
 
 <div id="popup-content">
 
