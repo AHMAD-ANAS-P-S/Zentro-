@@ -24,6 +24,41 @@ import { createOrdersStore } from "./orders-store.mjs";
 const MAX_ORDER_BODY_BYTES = 64 * 1024;
 const GZIP_MIN_BYTES = 1024;
 const COMPRESSIBLE_EXTS = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg"]);
+const DEFAULT_ORDER_RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_ORDER_RATE_LIMIT_MAX = 30;
+
+function createOrderRateLimiter(config = {}) {
+  if (config === false) return null;
+  const max =
+    Number.isInteger(config.max) && config.max > 0 ? config.max : DEFAULT_ORDER_RATE_LIMIT_MAX;
+  const windowMs =
+    Number.isFinite(config.windowMs) && config.windowMs > 0
+      ? config.windowMs
+      : DEFAULT_ORDER_RATE_LIMIT_WINDOW_MS;
+  const nowFn = typeof config.now === "function" ? config.now : Date.now;
+  const hits = new Map();
+
+  return function check(req) {
+    const now = nowFn();
+    const key = req.socket?.remoteAddress || "unknown";
+    let entry = hits.get(key);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+      if (hits.size > 1000) {
+        for (const [k, v] of hits) {
+          if (now >= v.resetAt) hits.delete(k);
+        }
+      }
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    return { allowed: true };
+  };
+}
 
 function acceptsGzip(req) {
   const header = req.headers?.["accept-encoding"];
@@ -256,9 +291,20 @@ function validateOrderPayload(body) {
   };
 }
 
-async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
+async function handleOrdersApi(req, res, segments, searchParams, ordersStore, orderRateLimiter) {
   // POST /api/orders
   if (segments.length === 1 && req.method === "POST") {
+    if (orderRateLimiter) {
+      const limitResult = orderRateLimiter(req);
+      if (!limitResult.allowed) {
+        return sendJson(
+          res,
+          429,
+          { error: "Too many order requests. Please try again later." },
+          { "Retry-After": String(limitResult.retryAfterSec) }
+        );
+      }
+    }
     let body;
     try {
       body = await readJsonBody(req);
@@ -363,12 +409,12 @@ async function handleOrdersApi(req, res, segments, searchParams, ordersStore) {
 
 // --- API -------------------------------------------------------------------
 
-async function handleApi(req, res, rawPath, searchParams, products, ordersStore) {
+async function handleApi(req, res, rawPath, searchParams, products, ordersStore, orderRateLimiter) {
   // "/api/products/" and "/api/products" are the same route.
   const segments = rawPath.split("/").filter(Boolean).slice(1); // drop "api"
 
   if (segments[0] === "orders") {
-    return handleOrdersApi(req, res, segments, searchParams, ordersStore);
+    return handleOrdersApi(req, res, segments, searchParams, ordersStore, orderRateLimiter);
   }
 
   // HEAD mirrors GET per RFC 9110 (same headers, no body) so uptime monitors
@@ -785,6 +831,7 @@ export function createServer(options = {}) {
   const ordersStore =
     options.ordersStore ||
     createOrdersStore(options.ordersFilePath ? { filePath: options.ordersFilePath } : {});
+  const orderRateLimiter = createOrderRateLimiter(options.orderRateLimit);
 
   return http.createServer(async (req, res) => {
     // Use the raw path, not url.pathname: the URL parser silently resolves
@@ -821,7 +868,7 @@ export function createServer(options = {}) {
             return res.end();
           }
         }
-        return await handleApi(req, res, rawPath, searchParams, products, ordersStore);
+        return await handleApi(req, res, rawPath, searchParams, products, ordersStore, orderRateLimiter);
       }
       return await handleStatic(req, res, rawPath, root);
     } catch {
@@ -842,8 +889,17 @@ function parsePort(value) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = parsePort(process.env.PORT ?? DEFAULT_PORT);
+  const maxEnv = parsePositiveInt(process.env.ORDER_RATE_LIMIT_MAX || "");
+  const windowEnv = parsePositiveInt(process.env.ORDER_RATE_LIMIT_WINDOW_MS || "");
   const server = createServer({
     corsOrigin: process.env.CORS_ORIGIN || null,
+    orderRateLimit:
+      maxEnv || windowEnv
+        ? {
+            ...(maxEnv ? { max: maxEnv } : {}),
+            ...(windowEnv ? { windowMs: windowEnv } : {}),
+          }
+        : undefined,
     logger: ({ method, path: reqPath, status, durationMs }) =>
       console.log(`${method} ${reqPath} ${status} (${durationMs}ms)`),
   });
