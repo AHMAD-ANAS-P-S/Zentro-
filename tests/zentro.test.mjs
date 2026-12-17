@@ -404,6 +404,65 @@ test("checkout.html and success.html: mock checkout moves cart to lastOrder and 
 });
 
 
+test("checkout.html and success.html: selected payment method is saved and shown (#69)", () => {
+  const cartPayload = JSON.stringify([{ name: "Smart Watch", price: 4999, quantity: 1 }]);
+  const checkout = loadHtmlApp("checkout.html", { cart: cartPayload });
+
+  checkout.document.querySelector = (selector) =>
+    selector === 'input[name="payment-method"]:checked' ? { value: "Demo UPI" } : null;
+  checkout.document.getElementById("name").value = "Demo Shopper";
+  checkout.context.placeOrder();
+
+  assert.equal(checkout.localStorage.getItem("lastPaymentMethod"), "Demo UPI");
+
+  const success = loadHtmlApp("success.html", {
+    lastOrder: checkout.localStorage.getItem("lastOrder"),
+    lastPaymentMethod: checkout.localStorage.getItem("lastPaymentMethod"),
+  });
+  const line = success.document.getElementById("payment-method");
+
+  assert.equal(line.textContent, "💳 Payment Method: Demo UPI");
+  assert.equal(line.hidden, false);
+});
+
+test("checkout.html: payment method defaults to Cash on Delivery when nothing is selected (#69)", () => {
+  const checkout = loadHtmlApp("checkout.html", { cart: "[]" });
+
+  checkout.context.placeOrder();
+
+  assert.equal(checkout.localStorage.getItem("lastPaymentMethod"), "Cash on Delivery (COD)");
+});
+
+test("checkout.html: renders an accessible demo payment fieldset with a disclaimer (#69)", () => {
+  const html = fs.readFileSync("checkout.html", "utf8");
+  const fieldset = html.match(/<fieldset\b[^>]*>([\s\S]*?)<\/fieldset>/);
+
+  assert.ok(fieldset);
+  assert.match(fieldset[1], /<legend>Demo Payment Method<\/legend>/);
+  const radios = fieldset[1].match(/<input\b[^>]*type="radio"[^>]*>/g) || [];
+  assert.deepEqual(
+    radios.map((radio) => radio.match(/value="([^"]+)"/)[1]),
+    ["Cash on Delivery (COD)", "Demo UPI", "Demo Card"]
+  );
+  assert.equal(radios.filter((radio) => /\bchecked\b/.test(radio)).length, 1);
+  assert.match(radios[0], /\bchecked\b/);
+  assert.match(fieldset[1], /no real payment is processed/);
+});
+
+test("success.html: payment method is hidden when missing and rendered as text when tampered (#69)", () => {
+  const missing = loadHtmlApp("success.html");
+  assert.equal(missing.document.getElementById("payment-method").textContent, "");
+
+  const payload = "<img src=x onerror=alert(1)>";
+  const tampered = loadHtmlApp("success.html", { lastPaymentMethod: payload });
+  assert.equal(
+    tampered.document.getElementById("payment-method").textContent,
+    "💳 Payment Method: " + payload
+  );
+  assert.equal(tampered.document.getElementById("payment-method").innerHTML, "");
+});
+
+
 test("home.html: handles malformed cart data without crashing", () => {
   const app = loadHtmlApp("home.html", {
     cart: "{invalid",
