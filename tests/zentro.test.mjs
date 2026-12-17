@@ -1310,6 +1310,75 @@ test("storefront HTML pages contain a single <main> landmark (#182)", () => {
   }
 });
 
+test("issue #57: updateCardBadges renders an In Cart badge", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /function updateCardBadges\(\) \{/);
+  assert.match(home, /Number\.isInteger\(item\.quantity\) && item\.quantity > 0/);
+  assert.match(home, /querySelectorAll\("\.product-card"\)/);
+  assert.match(home, /badge\.className = "in-cart-badge"/);
+  assert.match(home, /"In Cart: " \+ item\.quantity/);
+});
+
+test("issue #57: loadCart refreshes card badges", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /updateShippingProgress\(totalPrice\);\s*updateCardBadges\(\);/);
+});
+
+test("issue #57: clearCart refreshes card badges and badges can be removed", () => {
+  const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  assert.match(home, /updateShippingProgress\(0\);\s*updateCardBadges\(\);/);
+  assert.match(home, /badge\.remove\(\)/);
+});
+
+test("issue #57: in-cart badge is styled in style.css", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  assert.match(css, /\.in-cart-badge\s*\{[^}]*position:\s*absolute/);
+  assert.match(css, /\.in-cart-badge\s*\{[^}]*top:\s*12px/);
+  assert.match(css, /\.in-cart-badge\s*\{[^}]*right:\s*12px/);
+});
+
+test("issue #57: in-cart badge appears, updates and disappears with the cart", () => {
+  const app = loadHtmlApp("home.html");
+  const { context, document } = app;
+  const card = document
+    .querySelectorAll(".product-card")
+    .find((entry) => entry.querySelector("h3").innerText.trim() === "iPhone 16");
+  assert.ok(card, "expected a iPhone 16 product card");
+  const badge = () => card.querySelector(".in-cart-badge");
+  const badgeCount = () =>
+    card._children.filter((child) => child.className === "in-cart-badge").length;
+  assert.equal(badge(), null);
+  context.addToCart("iPhone 16", 79999);
+  assert.equal(badge().textContent, "In Cart: 1");
+  assert.equal(badgeCount(), 1);
+  context.increaseQuantity("iPhone 16");
+  assert.equal(badge().textContent, "In Cart: 2");
+  assert.equal(badgeCount(), 1);
+  context.decreaseQuantity("iPhone 16");
+  assert.equal(badge().textContent, "In Cart: 1");
+  context.decreaseQuantity("iPhone 16");
+  assert.equal(badge(), null);
+  context.addToCart("iPhone 16", 79999);
+  assert.equal(badge().textContent, "In Cart: 1");
+  context.clearCart();
+  assert.equal(badge(), null);
+});
+
+test("issue #57: in-cart badge is hidden for non-positive or non-integer quantities", () => {
+  for (const quantity of [0, -1, 1.5, "2", null]) {
+    const app = loadHtmlApp("home.html", {
+      cart: JSON.stringify([{ name: "iPhone 16", price: 79999, quantity }]),
+    });
+    const card = app.document
+      .querySelectorAll(".product-card")
+      .find((entry) => entry.querySelector("h3").innerText.trim() === "iPhone 16");
+    assert.equal(
+      card.querySelector(".in-cart-badge"),
+      null,
+      `quantity ${String(quantity)} should not render a badge`,
+    );
+  }
+});
 test("issue #13: index.html and home.html inputs have sr-only labels", () => {
   const index = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
   const home = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
