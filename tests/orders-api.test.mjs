@@ -281,3 +281,55 @@ test("POST /api/orders enforces configurable in-memory rate limit and resets aft
   nowMs += 1000;
   assert.equal((await sendOrder()).status, 201);
 });
+
+test("POST /api/orders enforces field length, item count, quantity, and subtotal bounds (#218)", async () => {
+  const oversizedCases = [
+    ["oversized customerName", validPayload({ customerName: "a".repeat(101) })],
+    ["oversized address", validPayload({ address: "a".repeat(501) })],
+    [
+      "too many items",
+      validPayload({
+        items: Array.from({ length: 51 }, (_, i) => ({
+          name: `Item ${i}`,
+          price: 10,
+          quantity: 1,
+        })),
+      }),
+    ],
+    [
+      "oversized item name",
+      validPayload({ items: [{ name: "a".repeat(151), price: 100, quantity: 1 }] }),
+    ],
+    [
+      "quantity over 99",
+      validPayload({ items: [{ name: "Smart Watch", price: 100, quantity: 100 }] }),
+    ],
+    [
+      "unsafe subtotal overflow",
+      validPayload({
+        items: [{ name: "Smart Watch", price: Number.MAX_SAFE_INTEGER, quantity: 2 }],
+      }),
+    ],
+  ];
+
+  for (const [label, payload] of oversizedCases) {
+    const res = await postOrder(payload);
+    assert.equal(res.status, 400, `Expected 400 for ${label}, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(typeof body.error, "string");
+  }
+
+  // Exact boundary values remain valid.
+  const boundaryRes = await postOrder(
+    validPayload({
+      customerName: "a".repeat(100),
+      address: "a".repeat(500),
+      items: Array.from({ length: 50 }, (_, i) => ({
+        name: `${"x".repeat(145)}-${i}`,
+        price: 100,
+        quantity: 99,
+      })),
+    })
+  );
+  assert.equal(boundaryRes.status, 201);
+});
