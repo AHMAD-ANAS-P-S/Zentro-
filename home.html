@@ -232,6 +232,15 @@ ease-in-out infinite;
 transform:scale(1.08);
 
 }
+/* Fallback styling when a product image cannot load */
+.card img.image-fallback,
+#popup-image.image-fallback {
+    object-fit: contain;
+    background: #1e293b;
+    animation: none;
+    transform: none;
+    padding: 20px;
+}
 
 .card-content{
 
@@ -1217,6 +1226,38 @@ function changePopupQuantity(delta){
 popupQuantity = Math.min(POPUP_QUANTITY_MAX, Math.max(1, popupQuantity + delta));
 updatePopupQuantity();
 }
+function handleImageError(image) {
+    if (!image || image.dataset.fallbackApplied === "true") {
+        return;
+    }
+
+    image.dataset.fallbackApplied = "true";
+    image.classList.add("image-fallback");
+
+    const placeholder = `
+        <svg xmlns="http://www.w3.org/2000/svg"
+             width="400" height="250" viewBox="0 0 400 250">
+            <rect width="400" height="250" fill="#1e293b"/>
+            <g fill="none" stroke="#94a3b8"
+               stroke-width="5" stroke-linecap="round"
+               stroke-linejoin="round">
+                <rect x="165" y="65" width="70" height="65" rx="8"/>
+                <circle cx="200" cy="97" r="16"/>
+                <path d="M165 115l-15 20h100l-15-20"/>
+            </g>
+            <text x="200" y="170"
+                  text-anchor="middle"
+                  fill="#cbd5e1"
+                  font-size="17"
+                  font-family="Arial, sans-serif">
+                Image unavailable
+            </text>
+        </svg>
+    `;
+
+    image.src = "data:image/svg+xml;charset=UTF-8," +
+        encodeURIComponent(placeholder);
+}
 function showProduct(card){
 
 const popup = document.getElementById("product-popup");
@@ -1251,10 +1292,19 @@ document.getElementById(
 "popup-price"
 ).innerText = price;
 
-let popupImage =
-document.getElementById(
-"popup-image"
-);
+let popupImage = document.getElementById("popup-image");
+
+if (popupImage.classList) {
+    popupImage.classList.remove("image-fallback");
+}
+
+if (popupImage.dataset) {
+    delete popupImage.dataset.fallbackApplied;
+}
+
+popupImage.onerror = function () {
+    handleImageError(this);
+};
 
 popupImage.src = image;
 popupImage.alt = imageAlt;
@@ -1443,6 +1493,17 @@ loadCart();
 
 }
 
+});
+// Handle product images that fail to load
+document.querySelectorAll(".product-card img").forEach(function (image) {
+    image.onerror = function () {
+        handleImageError(this);
+    };
+
+    // Also handle images that failed before the error handler was attached
+    if (image.complete && image.naturalWidth === 0) {
+        handleImageError(image);
+    }
 });
 </script>
 <script src="script.js"></script>
