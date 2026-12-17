@@ -1446,3 +1446,128 @@ test("404.html: displays requested missing pathname via textContent and wires Go
   assert.equal(withoutHistory.wasBacked(), false);
   assert.equal(withoutHistory.win.location.href, "/home.html");
 });
+
+test("home.html: empty search shows suggested search chips and applySuggestedSearch filters catalog (#223)", () => {
+  const html = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  assert.match(html, /id="suggested-searches"/);
+  assert.match(html, /applySuggestedSearch\('Watch'\)/);
+  assert.match(css, /\.suggested-chip\s*\{/);
+
+  const { document, context, productCards } = loadHtmlApp("home.html");
+  const suggested = document.getElementById("suggested-searches");
+  const input = document.getElementById("searchInput");
+
+  input.value = "nonexistent-product";
+  context.searchProducts();
+  assert.equal(suggested.hidden, false);
+  assert.equal(productCards.filter((card) => card.style.display !== "none").length, 0);
+
+  context.applySuggestedSearch("Watch");
+  assert.equal(input.value, "Watch");
+  assert.equal(suggested.hidden, true);
+  assert.deepEqual(
+    productCards
+      .filter((card) => card.style.display !== "none")
+      .map((card) => card.querySelector("h3").innerText),
+    ["Smart Watch", "Apple Watch", "Luxury Watch"]
+  );
+});
+
+test("home.html: keyboard Tab and Shift+Tab trap focus inside #product-popup and #cart-sidebar and restore trigger focus (#221)", () => {
+  const origLoad = loadHtmlApp("home.html");
+  const { document, context, productCards } = origLoad;
+
+  const capturedListeners = new Map();
+  const sidebarEl = document.getElementById("cart-sidebar");
+  const popupEl = document.getElementById("product-popup");
+  const sandboxDoc = {
+    body: document.body,
+    activeElement: null,
+    getElementById(id) {
+      if (id === "close-cart") return cartLast;
+      if (id === "close-popup") return popupClose;
+      return document.getElementById(id);
+    },
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!capturedListeners.has(type)) capturedListeners.set(type, []);
+      capturedListeners.get(type).push(fn);
+    },
+  };
+
+  const makeFocusable = (targetDoc, id, disabled = false) => {
+    const el = {
+      id,
+      disabled,
+      hidden: false,
+      style: {},
+      focus() {
+        targetDoc.activeElement = el;
+      },
+      getAttribute() {
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const triggerBtn = makeFocusable(sandboxDoc, "trigger-btn");
+  const cartFirst = makeFocusable(sandboxDoc, "cart-checkout");
+  const cartLast = makeFocusable(sandboxDoc, "close-cart");
+  const popupTrigger = makeFocusable(document, "popup-trigger");
+  const popupClose = makeFocusable(sandboxDoc, "close-popup");
+  const popupMinusDisabled = makeFocusable(sandboxDoc, "popup-qty-minus", true);
+  const popupAddBtn = makeFocusable(sandboxDoc, "popup-cart-btn");
+
+  sandboxDoc.activeElement = triggerBtn;
+  sidebarEl.querySelectorAll = () => [cartFirst, cartLast];
+  popupEl.querySelectorAll = () => [popupClose, popupMinusDisabled, popupAddBtn];
+
+  const winListeners = new Map();
+  const vmCtx = vm.createContext({
+    document: sandboxDoc,
+    window: {
+      innerHeight: 900,
+      addEventListener(t, fn) {
+        if (!winListeners.has(t)) winListeners.set(t, []);
+        winListeners.get(t).push(fn);
+      },
+      dispatchEvent() {},
+    },
+    localStorage: origLoad.localStorage,
+    Event: class Event { constructor(t) { this.type = t; } },
+  });
+  vm.runInContext(fs.readFileSync(path.join(process.cwd(), "script.js"), "utf8"), vmCtx);
+
+  const keydown = (key, shiftKey = false) => {
+    let prevented = false;
+    const evt = { key, shiftKey, preventDefault() { prevented = true; } };
+    for (const fn of capturedListeners.get("keydown") || []) {
+      fn(evt);
+    }
+    return prevented;
+  };
+
+  // Cart sidebar Tab / Shift+Tab wrap + restore focus
+  vmCtx.openCart();
+  assert.equal(sandboxDoc.activeElement, cartLast);
+  assert.equal(keydown("Tab", false), true);
+  assert.equal(sandboxDoc.activeElement, cartFirst);
+  assert.equal(keydown("Tab", true), true);
+  assert.equal(sandboxDoc.activeElement, cartLast);
+  vmCtx.closeCart();
+  assert.equal(sandboxDoc.activeElement, triggerBtn);
+
+  // Popup focus trap (skips disabled minus button) + restore focus
+  document.activeElement = popupTrigger;
+  context.showProduct(productCards[0]);
+  assert.equal(popupEl.style.display, "flex");
+  sandboxDoc.activeElement = popupAddBtn;
+  assert.equal(keydown("Tab", false), true);
+  assert.equal(sandboxDoc.activeElement, popupClose);
+  assert.equal(keydown("Tab", true), true);
+  assert.equal(sandboxDoc.activeElement, popupAddBtn);
+  context.closePopup();
+  assert.equal(document.activeElement, popupTrigger);
+});
