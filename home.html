@@ -1226,20 +1226,17 @@ function changePopupQuantity(delta){
 popupQuantity = Math.min(POPUP_QUANTITY_MAX, Math.max(1, popupQuantity + delta));
 updatePopupQuantity();
 }
-function handleImageError(image) {
-    if (!image || image.dataset.fallbackApplied === "true") {
-        return;
-    }
 
-    image.dataset.fallbackApplied = "true";
-    image.classList.add("image-fallback");
-
-    const placeholder = `
+const FALLBACK_IMAGE =
+    "data:image/svg+xml;charset=UTF-8," +
+    encodeURIComponent(`
         <svg xmlns="http://www.w3.org/2000/svg"
              width="400" height="250" viewBox="0 0 400 250">
             <rect width="400" height="250" fill="#1e293b"/>
-            <g fill="none" stroke="#94a3b8"
-               stroke-width="5" stroke-linecap="round"
+            <g fill="none"
+               stroke="#00c2ff"
+               stroke-width="5"
+               stroke-linecap="round"
                stroke-linejoin="round">
                 <rect x="165" y="65" width="70" height="65" rx="8"/>
                 <circle cx="200" cy="97" r="16"/>
@@ -1247,16 +1244,28 @@ function handleImageError(image) {
             </g>
             <text x="200" y="170"
                   text-anchor="middle"
-                  fill="#cbd5e1"
+                  fill="#00c2ff"
                   font-size="17"
                   font-family="Arial, sans-serif">
                 Image unavailable
             </text>
         </svg>
-    `;
+    `);
 
-    image.src = "data:image/svg+xml;charset=UTF-8," +
-        encodeURIComponent(placeholder);
+function applyImageFallback(image) {
+    if (!image || image._fallbackApplied) {
+        return;
+    }
+
+    // Prevent the fallback image from triggering another error handler.
+    image.onerror = null;
+    image._fallbackApplied = true;
+
+    if (image.classList) {
+        image.classList.add("image-fallback");
+    }
+
+    image.src = FALLBACK_IMAGE;
 }
 function showProduct(card){
 
@@ -1292,23 +1301,21 @@ document.getElementById(
 "popup-price"
 ).innerText = price;
 
-let popupImage = document.getElementById("popup-image");
+const popupImage = document.getElementById("popup-image");
 
 if (popupImage.classList) {
     popupImage.classList.remove("image-fallback");
 }
 
-if (popupImage.dataset) {
-    delete popupImage.dataset.fallbackApplied;
-}
+// A new product is being opened, so reset the previous fallback state.
+popupImage._fallbackApplied = false;
 
 popupImage.onerror = function () {
-    handleImageError(this);
+    applyImageFallback(this);
 };
 
 popupImage.src = image;
 popupImage.alt = imageAlt;
-
 popupQuantity = 1;
 updatePopupQuantity();
 
@@ -1459,6 +1466,33 @@ document.addEventListener("DOMContentLoaded", function(){
 loadCart();
 checkApiHealth();
 
+// Attach fallback handling to every product card image.
+document.querySelectorAll(".product-card").forEach(function (card) {
+    const image = card.querySelector("img");
+
+    if (!image) {
+        return;
+    }
+
+    image.onerror = function () {
+        applyImageFallback(this);
+    };
+
+    // Handle an image that failed before the handler was attached.
+    if (image.complete && image.naturalWidth === 0) {
+        applyImageFallback(image);
+    }
+});
+
+// Attach fallback handling to the quick-view popup image.
+const popupImage = document.getElementById("popup-image");
+
+if (popupImage) {
+    popupImage.onerror = function () {
+        applyImageFallback(this);
+    };
+}
+
 const statsSection =
 document.querySelector(".stats");
 
@@ -1493,17 +1527,6 @@ loadCart();
 
 }
 
-});
-// Handle product images that fail to load
-document.querySelectorAll(".product-card img").forEach(function (image) {
-    image.onerror = function () {
-        handleImageError(this);
-    };
-
-    // Also handle images that failed before the error handler was attached
-    if (image.complete && image.naturalWidth === 0) {
-        handleImageError(image);
-    }
 });
 </script>
 <script src="script.js"></script>

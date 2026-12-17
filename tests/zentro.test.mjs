@@ -754,7 +754,27 @@ test("home.html: showProduct prefers the card image's own alt and closePopup cle
   context.closePopup();
   assert.equal(popupImage.alt, "");
 });
+test("home.html: applyImageFallback replaces a failed image with the SVG placeholder only once", () => {
+  const { context, productCards } = loadHtmlApp("home.html");
+  const image = productCards[0].querySelector("img");
 
+  image.onerror = () => context.applyImageFallback(image);
+
+  image.onerror();
+
+  assert.match(image.src, /^data:image\/svg\+xml;charset=UTF-8,/);
+  assert.equal(image.onerror, null);
+  assert.equal(image._fallbackApplied, true);
+
+  const fallbackSrc = image.src;
+
+  // Calling the helper again must not replace the fallback or cause a loop.
+  context.applyImageFallback(image);
+
+  assert.equal(image.src, fallbackSrc);
+  assert.match(decodeURIComponent(image.src.split(",")[1]), /#1e293b/);
+  assert.match(decodeURIComponent(image.src.split(",")[1]), /#00c2ff/);
+});
 function runFrame(frames, timestamp) {
   frames.splice(0).forEach((fn) => fn(timestamp));
 }
