@@ -685,11 +685,24 @@ async function handleStatic(req, res, rawPath, root) {
     if (!stat.isFile()) return sendText(res, 404, "Not Found");
 
     const etag = `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+    const mtimeSecondsMs = Math.floor(stat.mtimeMs / 1000) * 1000;
+    const lastModified = new Date(mtimeSecondsMs).toUTCString();
     const cacheControl = "public, max-age=300";
 
-    if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+    const hasIfNoneMatch = typeof req.headers["if-none-match"] === "string";
+    const isNotModified = hasIfNoneMatch
+      ? matchesIfNoneMatch(req.headers["if-none-match"], etag)
+      : (() => {
+          const ims = req.headers["if-modified-since"];
+          if (typeof ims !== "string" || !ims.trim()) return false;
+          const sinceMs = Date.parse(ims);
+          return Number.isFinite(sinceMs) && mtimeSecondsMs <= sinceMs;
+        })();
+
+    if (isNotModified) {
       res.writeHead(304, {
         ETag: etag,
+        "Last-Modified": lastModified,
         "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
       });
@@ -707,6 +720,7 @@ async function handleStatic(req, res, rawPath, root) {
         "Content-Length": compressed.length,
         Vary: mergeVaryHeader(res.getHeader("Vary"), "Accept-Encoding"),
         ETag: etag,
+        "Last-Modified": lastModified,
         "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
       });
@@ -717,6 +731,7 @@ async function handleStatic(req, res, rawPath, root) {
       "Content-Type": type,
       "Content-Length": stat.size,
       ETag: etag,
+      "Last-Modified": lastModified,
       "Cache-Control": cacheControl,
       "X-Content-Type-Options": "nosniff",
     });
