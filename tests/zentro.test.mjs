@@ -1398,6 +1398,33 @@ test("home.html: searchProducts caches trimmed data-title and avoids whitespace 
   assert.match(iphoneTitle.innerHTML, /<mark>iPhone<\/mark>/);
 });
 
+test("home.html: empty search shows suggested search chips and applySuggestedSearch filters catalog (#223)", () => {
+  const html = fs.readFileSync(path.join(process.cwd(), "home.html"), "utf8");
+  const css = fs.readFileSync(path.join(process.cwd(), "style.css"), "utf8");
+  assert.match(html, /id="suggested-searches"/);
+  assert.match(html, /applySuggestedSearch\('Watch'\)/);
+  assert.match(css, /\.suggested-chip\s*\{/);
+
+  const { document, context, productCards } = loadHtmlApp("home.html");
+  const suggested = document.getElementById("suggested-searches");
+  const input = document.getElementById("searchInput");
+
+  input.value = "nonexistent-product";
+  context.searchProducts();
+  assert.equal(suggested.hidden, false);
+  assert.equal(productCards.filter((card) => card.style.display !== "none").length, 0);
+
+  context.applySuggestedSearch("Watch");
+  assert.equal(input.value, "Watch");
+  assert.equal(suggested.hidden, true);
+  assert.deepEqual(
+    productCards
+      .filter((card) => card.style.display !== "none")
+      .map((card) => card.querySelector("h3").innerText),
+    ["Smart Watch", "Apple Watch", "Luxury Watch"]
+  );
+});
+
 test("home.html: keyboard Tab and Shift+Tab trap focus inside #product-popup and #cart-sidebar and restore trigger focus (#221)", () => {
   const origLoad = loadHtmlApp("home.html");
   const { document, context, productCards } = origLoad;
