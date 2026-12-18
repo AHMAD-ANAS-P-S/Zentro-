@@ -234,10 +234,16 @@ function validateOrderPayload(body) {
   if (!customerName) {
     return { error: "customerName must be a non-empty string" };
   }
+  if (customerName.length > 100) {
+    return { error: "customerName must be at most 100 characters" };
+  }
 
   const address = typeof body.address === "string" ? body.address.trim() : "";
   if (!address) {
     return { error: "address must be a non-empty string" };
+  }
+  if (address.length > 500) {
+    return { error: "address must be at most 500 characters" };
   }
 
   const phone = typeof body.phone === "string" ? body.phone.trim() : "";
@@ -247,6 +253,9 @@ function validateOrderPayload(body) {
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
     return { error: "items must be a non-empty array" };
+  }
+  if (body.items.length > 50) {
+    return { error: "items must contain at most 50 items" };
   }
 
   const items = [];
@@ -258,9 +267,15 @@ function validateOrderPayload(body) {
     if (!name) {
       return { error: "each item requires a non-empty name" };
     }
+    if (name.length > 150) {
+      return { error: "each item name must be at most 150 characters" };
+    }
     const price = typeof item.price === "number" ? item.price : Number.NaN;
     if (!Number.isFinite(price) || price < 0) {
       return { error: "each item requires a finite price >= 0" };
+    }
+    if (price > Number.MAX_SAFE_INTEGER) {
+      return { error: "each item price must not exceed Number.MAX_SAFE_INTEGER" };
     }
     const quantity =
       typeof item.quantity === "number" && Number.isInteger(item.quantity)
@@ -269,10 +284,16 @@ function validateOrderPayload(body) {
     if (!Number.isInteger(quantity) || quantity < 1) {
       return { error: "each item requires a positive integer quantity >= 1" };
     }
+    if (quantity > 99) {
+      return { error: "each item quantity must be at most 99" };
+    }
     items.push({ name, price, quantity });
   }
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  if (!Number.isFinite(subtotal) || subtotal > Number.MAX_SAFE_INTEGER) {
+    return { error: "order subtotal exceeds safe integer limit" };
+  }
   const freeDelivery = subtotal >= 5000;
 
   return {
