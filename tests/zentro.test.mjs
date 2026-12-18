@@ -1271,6 +1271,21 @@ test("home.html: loadCart rejects null, empty-string and boolean prices/quantiti
   assert.match(items, /Good/);
 });
 
+test("home.html: loadCart formats per-item prices with en-IN locale commas (#220)", () => {
+  const app = loadHtmlApp("home.html", {
+    cart: JSON.stringify([
+      { name: "Smart Watch", price: 12999, quantity: 1 },
+      { name: "Laptop Pro", price: 125000, quantity: 2 },
+    ]),
+  });
+  const { document } = app;
+  const itemsHtml = document.getElementById("cart-items").innerHTML;
+
+  assert.match(itemsHtml, /₹12,999/);
+  assert.match(itemsHtml, /₹1,25,000/);
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹2,62,999");
+});
+
 test("script.js initializes when localStorage.getItem throws SecurityError (#144)", () => {
   const throwingStorage = {
     getItem() {
