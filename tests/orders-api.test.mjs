@@ -226,7 +226,7 @@ test("DELETE /api/orders/:id deletes an existing order and returns 404/405 prope
 
   const methodRes = await fetch(`${base}/api/orders/${created.orderId}`, { method: "PUT" });
   assert.equal(methodRes.status, 405);
-  assert.equal(methodRes.headers.get("allow"), "GET, HEAD, DELETE");
+  assert.equal(methodRes.headers.get("allow"), "GET, HEAD, PATCH, DELETE");
   assert.deepEqual(await methodRes.json(), { error: "Method Not Allowed" });
 
   const delRes = await fetch(`${base}/api/orders/${created.orderId}`, { method: "DELETE" });
@@ -241,4 +241,107 @@ test("DELETE /api/orders/:id deletes an existing order and returns 404/405 prope
   const missingDel = await fetch(`${base}/api/orders/${created.orderId}`, { method: "DELETE" });
   assert.equal(missingDel.status, 404);
   assert.deepEqual(await missingDel.json(), { error: "Order not found" });
+});
+
+test("POST /api/orders enforces configurable in-memory rate limit and resets after window (#227)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zentro-rate-limit-"));
+  let nowMs = 1_000_000;
+  const limitedServer = createServer({
+    ordersFilePath: path.join(dir, "orders.json"),
+    orderRateLimit: { max: 2, windowMs: 1000, now: () => nowMs },
+  });
+  await new Promise((resolve) => limitedServer.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await new Promise((resolve) => limitedServer.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const limitedBase = `http://127.0.0.1:${limitedServer.address().port}`;
+  const sendOrder = () =>
+    fetch(`${limitedBase}/api/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validPayload()),
+    });
+
+  assert.equal((await sendOrder()).status, 201);
+  assert.equal((await sendOrder()).status, 201);
+
+  const blocked = await sendOrder();
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("retry-after"), "1");
+  assert.deepEqual(await blocked.json(), {
+    error: "Too many order requests. Please try again later.",
+  });
+
+  // GET /api/orders remains available while POST is rate-limited.
+  assert.equal((await fetch(`${limitedBase}/api/orders`)).status, 200);
+
+  // Advance clock past windowMs -> requests succeed again.
+  nowMs += 1000;
+  assert.equal((await sendOrder()).status, 201);
+});
+test("PATCH updates order status (#215)", async () => {
+  const created = await (await postOrder(validPayload())).json();
+
+  const res = await fetch(`${base}/api/orders/${created.orderId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ status: "processing" }),
+  });
+
+  assert.equal(res.status, 200);
+
+  const updated = await res.json();
+
+  assert.equal(updated.status, "processing");
+  assert.equal(updated.orderId, created.orderId);
+  assert.ok(updated.updatedAt);
+});
+test("PATCH rejects invalid status (#215)", async () => {
+  const created = await (await postOrder(validPayload())).json();
+
+  const res = await fetch(`${base}/api/orders/${created.orderId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ status: "flying" }),
+  });
+
+  assert.equal(res.status, 400);
+});
+test("PATCH returns 404 for missing order (#215)", async () => {
+  const res = await fetch(`${base}/api/orders/nonexistent`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ status: "processing" }),
+  });
+
+  assert.equal(res.status, 404);
+});
+test("PATCH validates the request body and ID (#215)", async () => {
+  const { orderId } = await (await postOrder(validPayload())).json();
+
+  const patch = (id, body) => fetch(`${base}/api/orders/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+
+  const valid = '{"status":"processing"}';
+
+  assert.equal((await patch(orderId, "{}")).status, 400);
+  assert.equal((await patch(orderId, "{")).status, 400);
+  assert.equal((await patch("%ZZ", valid)).status, 400);
+  assert.equal((await patch(orderId, valid + " ".repeat(65536))).status, 413);
+
+  const cancel = '{"status":"cancelled"}';
+
+  assert.equal((await patch(orderId, cancel)).status, 200);
+  assert.equal((await patch(orderId, valid)).status, 400);
 });
