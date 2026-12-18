@@ -518,6 +518,12 @@ outline:2px solid #00c2ff;
 outline-offset:2px;
 }
 
+#reset-cart-btn {
+    background:#00c2ff;
+    color:#0f172a;
+    font-weight:600;
+}
+
 </style>
 </head>
 <body>
@@ -549,7 +555,7 @@ oninput="searchProducts()">
 🛍️ <span id="cart-count" aria-live="polite">0</span>
 </button>
 
-<button type="button" onclick="clearCart()">
+<button id="reset-cart-btn" type="button" onclick="clearCart()">
 Reset
 </button>
 
