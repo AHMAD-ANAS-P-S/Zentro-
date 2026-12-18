@@ -1640,3 +1640,22 @@ test("home.html: keyboard Tab and Shift+Tab trap focus inside #product-popup and
   context.closePopup();
   assert.equal(document.activeElement, popupTrigger);
 });
+
+test("index.html and checkout.html: inputs sit inside a form with a submit button so Enter submits (#19)", () => {
+  const cases = [
+    { file: "index.html", formId: "loginForm", handler: "enterWorld", inputs: ["nameInput", "phoneInput"] },
+    { file: "checkout.html", formId: "checkoutForm", handler: "placeOrder", inputs: ["name", "address", "phone"] },
+  ];
+
+  for (const { file, formId, handler, inputs } of cases) {
+    const html = fs.readFileSync(file, "utf8");
+    const formMatch = html.match(new RegExp(`<form[^>]*id="${formId}"[^>]*>([\\s\\S]*?)</form>`));
+    assert.ok(formMatch, `${file} must have a <form id="${formId}">`);
+    assert.match(formMatch[0], new RegExp(`onsubmit="event\\.preventDefault\\(\\); ${handler}\\(\\);"`));
+    assert.match(formMatch[1], /<button type="submit">/);
+    assert.doesNotMatch(formMatch[1], /<button type="button"/);
+    for (const id of inputs) {
+      assert.match(formMatch[1], new RegExp(`id="${id}"`), `${file}: #${id} must be inside the form`);
+    }
+  }
+});
