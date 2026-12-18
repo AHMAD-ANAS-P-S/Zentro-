@@ -76,6 +76,7 @@ border-radius:12px;
 .icons{
 
 display:flex;
+align-items:center;
 gap:20px;
 
 font-size:1.5rem;
@@ -527,6 +528,22 @@ outline:2px solid #00c2ff;
 outline-offset:2px;
 }
 
+#reset-cart-btn {
+    background:#00c2ff;
+    color:#0f172a;
+    font-weight:600;
+    border:none;
+    border-radius:10px;
+    padding: 8px 14px;
+    font-size: 0.9rem;
+    cursor:pointer;
+}
+
+#reset-cart-btn:hover {
+    background:#00b0e6;
+}
+
+
 </style>
 </head>
 <body>
@@ -558,7 +575,7 @@ oninput="searchProducts()">
 🛍️ <span id="cart-count" aria-live="polite">0</span>
 </button>
 
-<button type="button" onclick="clearCart()">
+<button id="reset-cart-btn" type="button" onclick="clearCart()">
 Reset
 </button>
 
