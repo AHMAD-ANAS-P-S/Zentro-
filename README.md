@@ -73,7 +73,7 @@ Zentro distinguishes clearly between **implemented client-side UI features** and
 
 ### Simulated / Prototype Flows
 - **Entry Screen (`index.html`):** Checks that Full Name is non-empty and Mobile Number has 10 digits, saves `userName` and `userPhone` to `localStorage`, and navigates to `home.html` (no OTP, password, or server verification).
-- **Mock Checkout & Order Confirmation (`checkout.html` → `success.html`):** Moves `cart` to `lastOrder` in `localStorage`, clears `cart`, and renders a client-generated `ZT` order ID alongside a static delivery date on `success.html`.
+- **Mock Checkout & Order Confirmation (`checkout.html` → `success.html`):** Moves `cart` to `lastOrder` in `localStorage`, clears `cart`, and renders a client-generated `ZT` order ID alongside a static delivery date on `success.html`. A demo-only payment method selector (Cash on Delivery, Demo UPI, Demo Card) saves the choice as `lastPaymentMethod`, and `success.html` shows it; no real payment is processed.
 
 ---
 
