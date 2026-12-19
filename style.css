@@ -46,6 +46,59 @@ color:white;
 
 cursor:pointer;
 }
+.promo-box{
+margin-top:20px;
+}
+.promo-row{
+display:flex;
+gap:8px;
+}
+.promo-row input{
+flex:1;
+min-width:0;
+padding:10px 12px;
+border:1px solid #1e293b;
+border-radius:10px;
+background:#0f172a;
+color:#fff;
+font-size:14px;
+}
+.promo-row input:focus-visible{
+outline:2px solid #00c2ff;
+outline-offset:2px;
+}
+.promo-message{
+min-height:1.2em;
+margin-top:8px;
+font-size:13px;
+color:#4ade80;
+}
+.promo-message.error{
+color:#ff6b6b;
+}
+.promo-hint{
+margin-top:4px;
+font-size:12px;
+color:#94a3b8;
+}
+.promo-discount{
+display:flex;
+justify-content:space-between;
+align-items:center;
+gap:8px;
+margin-top:12px;
+font-size:14px;
+color:#4ade80;
+}
+.promo-discount[hidden]{
+display:none;
+}
+#cart-sidebar .promo-discount button{
+padding:4px 10px;
+background:transparent;
+border:1px solid #00c2ff;
+color:#00c2ff;
+}
 #cart-total{
 
 margin-top:20px;

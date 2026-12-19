@@ -950,6 +950,114 @@ function updateCardBadges() {
     }
   });
 }
+const PROMO_CODES = { ZENTRO10: 10 };
+let appliedPromo = "";
+
+function isPromoCode(code){
+
+return Object.prototype.hasOwnProperty.call(PROMO_CODES, code);
+
+}
+
+function getPromoDiscount(subtotal, code){
+
+if(!isPromoCode(code)){
+return { percent: 0, amount: 0 };
+}
+
+const percent = PROMO_CODES[code];
+
+return {
+percent,
+amount: Math.round(subtotal * percent / 100)
+};
+
+}
+
+function setPromoMessage(text, isError){
+
+const message = document.getElementById("promo-message");
+if(!message){
+return;
+}
+
+message.textContent = text;
+
+if(isError){
+message.classList.add("error");
+}else{
+message.classList.remove("error");
+}
+
+}
+
+// Shows or hides the discount line and returns the amount to pay.
+function renderPromo(subtotal){
+
+if(appliedPromo && subtotal <= 0){
+// An empty cart has nothing to discount, so the code is dropped.
+appliedPromo = "";
+setPromoMessage("", false);
+}
+
+const discount = getPromoDiscount(subtotal, appliedPromo);
+
+const row = document.getElementById("promo-discount");
+if(row){
+row.hidden = !appliedPromo;
+}
+
+const label = document.getElementById("promo-discount-text");
+if(label){
+label.textContent = appliedPromo
+? "Discount (" + appliedPromo + " - " + discount.percent + "%): -₹" + discount.amount.toLocaleString("en-IN")
+: "";
+}
+
+return subtotal - discount.amount;
+
+}
+
+function applyPromo(){
+
+const input = document.getElementById("promo-input");
+const code = input ? input.value.trim().toUpperCase() : "";
+
+if(code === ""){
+setPromoMessage("Enter a promo code. Try ZENTRO10", true);
+return;
+}
+
+if(!isPromoCode(code)){
+setPromoMessage("Invalid promo code. Try ZENTRO10", true);
+return;
+}
+
+if(totalPrice <= 0){
+setPromoMessage("Add items to your cart before applying a promo code.", true);
+return;
+}
+
+appliedPromo = code;
+
+if(input){
+input.value = "";
+}
+
+loadCart();
+setPromoMessage(code + " applied!", false);
+
+}
+
+function removePromo(){
+
+appliedPromo = "";
+
+loadCart();
+setPromoMessage("Promo code removed.", false);
+
+}
+
 function loadCart(){
 
 const cartItems = document.getElementById("cart-items");
@@ -1050,11 +1158,13 @@ document.getElementById(
 "cart-count"
 ).innerText = cartCount;
 
+const payableTotal = renderPromo(totalPrice);
+
 document.getElementById(
 "cart-total"
 ).innerText =
 "Total: ₹" +
-totalPrice.toLocaleString("en-IN");
+payableTotal.toLocaleString("en-IN");
 
 updateShippingProgress(totalPrice);
 updateCardBadges();
@@ -1176,6 +1286,10 @@ safeSetStorage(
 
     document.getElementById("cart-total")
     .innerText = "Total: ₹0";
+
+    appliedPromo = "";
+    renderPromo(0);
+    setPromoMessage("", false);
 
     updateShippingProgress(0);
     updateCardBadges();
@@ -1615,6 +1729,19 @@ loadCart();
 
 <div id="cart-items">
 
+</div>
+<form class="promo-box" id="promo-form" novalidate onsubmit="event.preventDefault(); applyPromo();">
+<label class="sr-only" for="promo-input">Promo code</label>
+<div class="promo-row">
+<input type="text" id="promo-input" placeholder="Promo code" autocomplete="off" maxlength="20">
+<button type="submit" id="promo-apply">Apply</button>
+</div>
+<p id="promo-message" class="promo-message" role="status" aria-live="polite"></p>
+<p class="promo-hint">Tip: try ZENTRO10 for 10% off</p>
+</form>
+<div id="promo-discount" class="promo-discount" hidden>
+<span id="promo-discount-text"></span>
+<button type="button" id="promo-remove" onclick="removePromo()">Remove</button>
 </div>
 <div id="cart-total">
 Total: ₹0

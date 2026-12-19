@@ -1743,3 +1743,110 @@ test("verifying all 4 html pages declare lang='en'", () => {
     assert.match(html, /<html lang="en">/, `${file} does not declare lang='en'`);
   }
 });
+
+function loadPromoApp(cart = [{ name: "Smart Watch", price: 4999, quantity: 1 }, { name: "Headphones", price: 2999, quantity: 1 }]) {
+  return loadHtmlApp("home.html", { cart: JSON.stringify(cart) });
+}
+
+test("home.html: cart sidebar has a promo form with input, Apply button, message and hint (#31)", () => {
+  const html = fs.readFileSync("home.html", "utf8");
+  const sidebar = html.slice(html.indexOf('id="cart-sidebar"'));
+  assert.match(sidebar, /<form class="promo-box" id="promo-form"[^>]*onsubmit="event\.preventDefault\(\); applyPromo\(\);"/);
+  assert.match(sidebar, /<label class="sr-only" for="promo-input">/);
+  assert.match(sidebar, /<button type="submit" id="promo-apply">Apply<\/button>/);
+  assert.match(sidebar, /id="promo-message"[^>]*role="status"/);
+  assert.match(sidebar, /Tip: try ZENTRO10 for 10% off/);
+  assert.match(sidebar, /<button type="button" id="promo-remove" onclick="removePromo\(\)">/);
+});
+
+test("home.html: ZENTRO10 applies 10% off in any case and shows the discount line (#31)", () => {
+  const { document, context } = loadPromoApp();
+  const total = () => document.getElementById("cart-total").innerText;
+  const row = document.getElementById("promo-discount");
+
+  assert.equal(total(), "Total: ₹7,998");
+  assert.equal(row.hidden, true);
+
+  document.getElementById("promo-input").value = "  zentro10 ";
+  context.applyPromo();
+
+  assert.equal(total(), "Total: ₹7,198");
+  assert.equal(row.hidden, false);
+  assert.equal(document.getElementById("promo-discount-text").textContent, "Discount (ZENTRO10 - 10%): -₹800");
+  assert.equal(document.getElementById("promo-message").textContent, "ZENTRO10 applied!");
+  assert.equal(document.getElementById("promo-message").classList.contains("error"), false);
+  assert.equal(document.getElementById("promo-input").value, "");
+});
+
+test("home.html: blank, invalid and prototype-style promo codes show an error and keep the total (#31)", () => {
+  const { document, context } = loadPromoApp();
+  const message = document.getElementById("promo-message");
+
+  for (const [value, expected] of [
+    ["", "Enter a promo code. Try ZENTRO10"],
+    ["   ", "Enter a promo code. Try ZENTRO10"],
+    ["TEST", "Invalid promo code. Try ZENTRO10"],
+    ["constructor", "Invalid promo code. Try ZENTRO10"],
+    ["__proto__", "Invalid promo code. Try ZENTRO10"],
+  ]) {
+    document.getElementById("promo-input").value = value;
+    context.applyPromo();
+    assert.equal(message.textContent, expected);
+    assert.equal(message.classList.contains("error"), true);
+    assert.equal(document.getElementById("cart-total").innerText, "Total: ₹7,998");
+    assert.equal(document.getElementById("promo-discount").hidden, true);
+  }
+});
+
+test("home.html: a promo code needs items in the cart (#31)", () => {
+  const { document, context } = loadPromoApp([]);
+
+  document.getElementById("promo-input").value = "ZENTRO10";
+  context.applyPromo();
+
+  assert.equal(document.getElementById("promo-message").textContent, "Add items to your cart before applying a promo code.");
+  assert.equal(document.getElementById("promo-message").classList.contains("error"), true);
+  assert.equal(document.getElementById("promo-discount").hidden, true);
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹0");
+});
+
+test("home.html: the discount follows cart changes and Remove restores the full total (#31)", () => {
+  const { document, context } = loadPromoApp();
+  const total = () => document.getElementById("cart-total").innerText;
+
+  document.getElementById("promo-input").value = "ZENTRO10";
+  context.applyPromo();
+  context.addToCart("Smart Watch", 4999);
+
+  assert.equal(total(), "Total: ₹11,697");
+  assert.equal(document.getElementById("promo-discount-text").textContent, "Discount (ZENTRO10 - 10%): -₹1,300");
+
+  context.removePromo();
+  assert.equal(total(), "Total: ₹12,997");
+  assert.equal(document.getElementById("promo-discount").hidden, true);
+  assert.equal(document.getElementById("promo-discount-text").textContent, "");
+  assert.equal(document.getElementById("promo-message").textContent, "Promo code removed.");
+});
+
+test("home.html: Reset and an emptied cart both clear the promo code (#31)", () => {
+  const { document, context } = loadPromoApp([{ name: "Smart Watch", price: 4999, quantity: 1 }]);
+
+  document.getElementById("promo-input").value = "ZENTRO10";
+  context.applyPromo();
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹4,499");
+
+  context.clearCart();
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹0");
+  assert.equal(document.getElementById("promo-discount").hidden, true);
+  assert.equal(document.getElementById("promo-message").textContent, "");
+
+  context.addToCart("Smart Watch", 4999);
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹4,999");
+
+  document.getElementById("promo-input").value = "ZENTRO10";
+  context.applyPromo();
+  context.decreaseQuantity("Smart Watch");
+  assert.equal(document.getElementById("promo-discount").hidden, true);
+  context.addToCart("Smart Watch", 4999);
+  assert.equal(document.getElementById("cart-total").innerText, "Total: ₹4,999");
+});
