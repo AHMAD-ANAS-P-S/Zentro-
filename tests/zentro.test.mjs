@@ -1734,7 +1734,6 @@ test("home.html: keyboard Tab and Shift+Tab trap focus inside #product-popup and
   context.closePopup();
   assert.equal(document.activeElement, popupTrigger);
 });
-<<<<<<< HEAD
 
 test("verifying all 4 html pages declare lang='en'", () => {
   const pages = ["home.html", "success.html", "index.html", "checkout.html"];
@@ -1744,7 +1743,6 @@ test("verifying all 4 html pages declare lang='en'", () => {
     assert.match(html, /<html lang="en">/, `${file} does not declare lang='en'`);
   }
 });
-=======
 test("home.html: price ranges filter products correctly (#39)", () => {
     const { document, context, productCards } = loadHtmlApp("home.html");
 
@@ -1825,4 +1823,3 @@ test("home.html: price filter shows a helpful message when nothing matches (#39)
         false
     );
 });
->>>>>>> e6e0c05 (feat: add storefront price range filter)
